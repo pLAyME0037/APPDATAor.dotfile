@@ -2713,6 +2713,7 @@ Interpreting results	emacs/elpaca/sources/elpaca/.agents/skills/elpaca-reproduce
 Introduction	emacs/elpaca/sources/elpaca/doc/common.org	/^* Introduction$/;"	p	language:Org
 Introduction	emacs/elpaca/sources/magit/docs/magit-section.org	/^* Introduction$/;"	p	language:Org
 Introduction	emacs/elpaca/sources/magit/docs/magit.org	/^* Introduction$/;"	p	language:Org
+IpynbStatusColumn	nvim-pack/lua/pLAyME/setup-pack/jupytor.lua	/^function _G.IpynbStatusColumn()$/;"	f	language:Lua	unknown:_G
 IsFZF	tmux/plugins/vim-tmux-navigator/plugin/tmux_navigator.vim	/^    function! IsFZF()$/;"	f	language:Vim	signature:()
 Issue Labels	emacs/elpaca/sources/f/CONTRIBUTING.org	/^* Issue Labels$/;"	p	language:Org
 Issue type	emacs/elpaca/sources/evil/.github/ISSUE_TEMPLATE.md	/^# Issue type$/;"	c	language:Markdown
@@ -4183,6 +4184,7 @@ Zooming (~+~, ~-~, ~=~, ~0~)	emacs/elpaca/sources/evil-collection/README.org	/^*
 \x21cons `(car cdr)`	emacs/elpaca/sources/dash/README.md	/^#### !cons `(car cdr)`$/;"	t	language:Markdown	section:<img align="right" src="rainbow-dash.png"> dash.el""Destructive operations
 _	emacs/elpaca/sources/magit/docs/Makefile	/^_    := $(shell test "$(REVDESC)" = "$$(cat .revdesc 2> \/dev\/null)" ||\\$/;"	m	language:Make
 _	emacs/elpaca/sources/with-editor/docs/Makefile	/^_    := $(shell test "$(REVDESC)" = "$$(cat .revdesc 2> \/dev\/null)" ||\\$/;"	m	language:Make
+_G.IpynbStatusColumn	nvim-pack/lua/pLAyME/setup-pack/jupytor.lua	/^function _G.IpynbStatusColumn()$/;"	f	language:Lua	unknown:_G
 _G.compile_perf_component	nvim-pack/lua/pLAyME/compile_langs.lua	/^function _G.compile_perf_component()$/;"	f	language:Lua	unknown:_G
 __construct	emacs/elpaca/sources/php-mode/tests/7.4/typed-property.php	/^    public function __construct($var = null)$/;"	f	language:PHP	class:Typed	access:public	signature:($var = null)
 __construct	emacs/elpaca/sources/php-mode/tests/8.1/readonly.php	/^    public function __construct($/;"	f	language:PHP	class:Foo	access:public	signature:(private readonly string $a1, public readonly int $a2, )
@@ -4468,6 +4470,7 @@ application_module.sh	tmux/plugins/tmux/tests/application_module.sh	1;"	F	langua
 apply_and_render	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^        local function apply_and_render(pc_str, insns)$/;"	f	language:Lua
 apply_comment_highlights	nvim-pack/lua/pLAyME/init.lua	/^local function apply_comment_highlights()$/;"	f	language:Lua
 apply_headline_highlights	nvim-pack/lua/pLAyME/setup-pack/render-markdown.lua	/^local function apply_headline_highlights()$/;"	f	language:Lua
+apply_win_opts	nvim-pack/lua/pLAyME/setup-pack/jupytor.lua	/^    local function apply_win_opts()$/;"	f	language:Lua
 approx=	emacs/elpaca/sources/dash/dev/dash-defs.el	/^(defun approx= (u v)$/;"	f	language:EmacsLisp
 apropos	emacs/elpaca/sources/evil-collection/modes/apropos/README.org	/^* apropos$/;"	p	language:Org
 apt-get	bashrc/bashrc.sh	/^alias apt-get='sudo apt-get'$/;"	a	language:Sh
@@ -4822,9 +4825,10 @@ callback	nvim-pack/lua/pLAyME/pack.lua	/^    callback = function(ev)$/;"	f	langu
 callback	nvim-pack/lua/pLAyME/remap.lua	/^    callback = function()$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/remap.lua	/^    callback = function(args)$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/setup-pack/data-viewer.lua	/^    callback = function(args)$/;"	f	language:Lua
+callback	nvim-pack/lua/pLAyME/setup-pack/jupytor.lua	/^  callback = function(args)$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/setup-pack/mini.lua	/^        callback = function()$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^        callback = function(args)$/;"	f	language:Lua
-callback	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	/^    callback = function()$/;"	f	language:Lua
+callback	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	/^    callback = function(args)$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/setup-pack/oil.lua	/^            callback = function()$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/setup-pack/oil.lua	/^    callback = function()$/;"	f	language:Lua
 callback	nvim-pack/lua/pLAyME/setup-pack/treesitter.lua	/^    callback = function(args)$/;"	f	language:Lua
@@ -5091,7 +5095,7 @@ code	emacs/elpaca/sources/haskell-mode/doc/haskell-mode.css	/^code, pre, samp {$
 codecompanion.nvim	lazy-nvim/lazy-lock.json	/^  "codecompanion.nvim": { "branch": "main", "commit": "e003fac48f8af4fc2d4ece3ee2f6f1897f71b912"/;"	o	language:JSON
 codecompanion.nvim.branch	lazy-nvim/lazy-lock.json	/^  "codecompanion.nvim": { "branch": "main", "commit": "e003fac48f8af4fc2d4ece3ee2f6f1897f71b912"/;"	s	language:JSON	object:codecompanion.nvim
 codecompanion.nvim.commit	lazy-nvim/lazy-lock.json	/^  "codecompanion.nvim": { "branch": "main", "commit": "e003fac48f8af4fc2d4ece3ee2f6f1897f71b912"/;"	s	language:JSON	object:codecompanion.nvim
-colibri-arch-setup.md	other/colibri-arch-setup.md	1;"	F	language:Markdown	epoch:1795838127
+colibri-arch-setup.md	other/colibri-arch-setup.md	1;"	F	language:Markdown	epoch:1796042397
 colibri_ask	bashrc/bashrc.sh	/^colibri_ask() {$/;"	f	language:Sh
 collect_bins_in_dir	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^    local function collect_bins_in_dir(dir, max_depth, platform_kind, marker, root, out, seen)$/;"	f	language:Lua
 collect_vmmap	nvim-pack/scripts/gdb_wine_tools.py	/^def collect_vmmap():$/;"	f	language:Python	access:public	signature:()
@@ -12762,7 +12766,7 @@ https	emacs/elpaca/sources/magit/docs/Makefile	/^For statistics see https:\/\/$(
 hug	bashrc/bashrc.sh	/^alias hug="systemctl --user restart hugo"$/;"	a	language:Sh
 hydra-curr-body-fn	emacs/elpaca/sources/evil-collection/modes/lispy/evil-collection-lispy.el	/^(defvar hydra-curr-body-fn)$/;"	v	language:EmacsLisp
 hyprland-colors.conf	matugen/templates/hyprland-colors.conf	1;"	F	language:Iniconf	epoch:1770540122
-hyprland.lua	hypr/hyprland.lua	1;"	F	language:Lua	epoch:1794739132
+hyprland.lua	hypr/hyprland.lua	1;"	F	language:Lua	epoch:1795923034
 hyrolo-mode-map	emacs/elpaca/sources/evil-collection/modes/hyrolo/evil-collection-hyrolo.el	/^(defvar hyrolo-mode-map)$/;"	v	language:EmacsLisp
 i	emacs/elpaca/sources/php-mode/tests/namespace-block.php	/^    $i = 0;      \/\/ ###php-mode-test### ((indent c-basic-offset))$/;"	v	language:PHP	namespace:FooBar
 ibuffer	emacs/elpaca/sources/evil-collection/modes/ibuffer/README.org	/^* ibuffer$/;"	p	language:Org
@@ -14309,7 +14313,7 @@ init.lua	lazy-nvim/lua/pLAyME/init.lua	1;"	F	language:Lua	epoch:1778218301
 init.lua	lazy-nvim/lua/pLAyME/lazy/init.lua	1;"	F	language:Lua	epoch:1776427590
 init.lua	nvim-pack/init.lua	1;"	F	language:Lua	epoch:1795698039
 init.lua	nvim-pack/lua/pLAyME/init.lua	1;"	F	language:Lua	epoch:1795699018
-init.lua	nvim-pack/lua/pLAyME/setup-pack/init.lua	1;"	F	language:Lua	epoch:1794738055
+init.lua	nvim-pack/lua/pLAyME/setup-pack/init.lua	1;"	F	language:Lua	epoch:1796086230
 initial_data	emacs/elpaca/sources/evil/doc/source/_ext/elisp.py	/^    initial_data = {$/;"	v	language:Python	class:Elisp	access:public
 inkscape	emacs/elpaca/sources/elpaca/images/elpaca.svg	/^   xmlns:svg="http:\/\/www.w3.org\/2000\/svg">$/;"	n	language:XML	uri:http://www.inkscape.org/namespaces/inkscape
 inkscape	emacs/elpaca/sources/evil/doc/logo.svg	/^   inkscape:export-ydpi="150">$/;"	n	language:XML	uri:http://www.inkscape.org/namespaces/inkscape
@@ -14353,6 +14357,7 @@ invoke	nvim-pack/scripts/gdb_wine_tools.py	/^    def invoke(self, arg, from_tty)
 invoke	nvim-pack/scripts/gdb_wine_tools.py	/^    def invoke(self, arg, from_tty):$/;"	m	language:Python	class:WineAsmCommand	access:public	signature:(self, arg, from_tty)
 invoke	nvim-pack/scripts/gdb_wine_tools.py	/^    def invoke(self, arg, from_tty):$/;"	m	language:Python	class:WineSearchCommand	access:public	signature:(self, arg, from_tty)
 invoke	nvim-pack/scripts/gdb_wine_tools.py	/^    def invoke(self, arg, from_tty):$/;"	m	language:Python	class:WineVmmapCommand	access:public	signature:(self, arg, from_tty)
+ipynb.nvim	nvim-pack/nvim-pack-lock.json	/^    "ipynb.nvim": {$/;"	o	language:JSON	object:plugins
 irb_default_strategy.sh	tmux/plugins/tmux-resurrect/strategies/irb_default_strategy.sh	1;"	F	language:Sh	epoch:1794739408
 is a	emacs/elpaca/sources/posframe/README.org	/^Posframe can pop up a frame at point, this *posframe* is a$/;"	p	language:Org
 isAdmin	other/Microsoft.PowerShell_profile.ps1	/^$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurren/;"	v	language:PowerShell
@@ -14385,6 +14390,7 @@ is_freebsd	tmux/plugins/tmux-online-status/scripts/online_status_icon.sh	/^is_fr
 is_fzf-marks_enabled	tmux/plugins/tmux-sessionx/scripts/fzf-marks.sh	/^is_fzf-marks_enabled() {$/;"	f	language:Sh
 is_fzf-marks_mark	tmux/plugins/tmux-sessionx/scripts/fzf-marks.sh	/^is_fzf-marks_mark(){$/;"	f	language:Sh
 is_hidden_file	nvim-pack/lua/pLAyME/setup-pack/oil.lua	/^        is_hidden_file = function(name, bufnr)$/;"	f	language:Lua
+is_jupyter_or_special_buf	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	/^local function is_jupyter_or_special_buf(bufnr)$/;"	f	language:Lua
 is_line_type	tmux/plugins/tmux-resurrect/scripts/restore.sh	/^is_line_type() {$/;"	f	language:Sh
 is_osx	tmux/plugins/tmux-battery/scripts/helpers.sh	/^is_osx() {$/;"	f	language:Sh
 is_osx	tmux/plugins/tmux-continuum/scripts/handle_tmux_automatic_start.sh	/^is_osx() {$/;"	f	language:Sh
@@ -14479,6 +14485,8 @@ json_encode	emacs/elpaca/sources/php-mode/tests/lang/import/import-function.php	
 json_url	emacs/elpaca/sources/php-mode/script/extract_functions.php	/^    $json_url = 'http:\/\/doc.php.net\/downloads\/json\/php_manual_en.json';$/;"	v	language:PHP
 jsx.jsx	emacs/elpaca/sources/all-the-icons/test/example-dir/jsx.jsx	1;"	F	language:JavaScript	epoch:1794739978
 julia.jl	emacs/elpaca/sources/all-the-icons/test/example-dir/julia.jl	1;"	F	language:Julia	epoch:1794739978
+jupynium.nvim	nvim-pack/nvim-pack-lock.json	/^    "jupynium.nvim": {$/;"	o	language:JSON	object:plugins
+jupytor.lua	nvim-pack/lua/pLAyME/setup-pack/jupytor.lua	1;"	F	language:Lua	epoch:1796087736
 just_started_tmux_server	tmux/plugins/tmux-continuum/continuum.tmux	/^just_started_tmux_server() {$/;"	f	language:Sh
 k9	other/Microsoft.PowerShell_profile.ps1	/^function k9 { Stop-Process -Name $args[0] }$/;"	f	language:PowerShell
 kanagawa.nvim	lazy-nvim/lazy-lock.json	/^  "kanagawa.nvim": { "branch": "master", "commit": "8ad3b4cdcc804b332c32db8f9743667e1bb82b99" },$/;"	o	language:JSON
@@ -14856,7 +14864,7 @@ lua-traceback-line-re	emacs/elpaca/sources/lua-mode/lua-mode.el	/^(defcustom lua
 lua-try-match-multiline-begin	emacs/elpaca/sources/lua-mode/lua-mode.el	/^(defun lua-try-match-multiline-begin (limit)$/;"	f	language:EmacsLisp
 lua-try-match-multiline-end	emacs/elpaca/sources/lua-mode/lua-mode.el	/^(defun lua-try-match-multiline-end (end)$/;"	f	language:EmacsLisp
 lualine.lua	lazy-nvim/lua/pLAyME/lazy/lualine.lua	1;"	F	language:Lua	epoch:1776574924
-lualine.lua	nvim-pack/lua/pLAyME/setup-pack/lualine.lua	1;"	F	language:Lua	epoch:1794738055
+lualine.lua	nvim-pack/lua/pLAyME/setup-pack/lualine.lua	1;"	F	language:Lua	epoch:1796083177
 lualine.nvim	lazy-nvim/lazy-lock.json	/^  "lualine.nvim": { "branch": "master", "commit": "a905eeebc4e63fdc48b5135d3bf8aea5618fb21c" },$/;"	o	language:JSON
 lualine.nvim	nvim-pack/nvim-pack-lock.json	/^    "lualine.nvim": {$/;"	o	language:JSON	object:plugins
 lualine.nvim.branch	lazy-nvim/lazy-lock.json	/^  "lualine.nvim": { "branch": "master", "commit": "a905eeebc4e63fdc48b5135d3bf8aea5618fb21c" },$/;"	s	language:JSON	object:lualine.nvim
@@ -17588,7 +17596,7 @@ nvim-cmp	nvim-pack/nvim-pack-lock.json	/^    "nvim-cmp": {$/;"	o	language:JSON	o
 nvim-cmp.branch	lazy-nvim/lazy-lock.json	/^  "nvim-cmp": { "branch": "main", "commit": "a1d504892f2bc56c2e79b65c6faded2fd21f3eca" },$/;"	s	language:JSON	object:nvim-cmp
 nvim-cmp.commit	lazy-nvim/lazy-lock.json	/^  "nvim-cmp": { "branch": "main", "commit": "a1d504892f2bc56c2e79b65c6faded2fd21f3eca" },$/;"	s	language:JSON	object:nvim-cmp
 nvim-cmp.lua	lazy-nvim/lua/pLAyME/lazy/nvim-cmp.lua	1;"	F	language:Lua	epoch:1776427590
-nvim-cmp.lua	nvim-pack/lua/pLAyME/setup-pack/nvim-cmp.lua	1;"	F	language:Lua	epoch:1795067138
+nvim-cmp.lua	nvim-pack/lua/pLAyME/setup-pack/nvim-cmp.lua	1;"	F	language:Lua	epoch:1796082721
 nvim-colorizer.lua	lazy-nvim/lazy-lock.json	/^  "nvim-colorizer.lua": { "branch": "master", "commit": "5cfe7fffbd01e17b3c1e14af85d5febdef88bd8/;"	o	language:JSON
 nvim-colorizer.lua	nvim-pack/nvim-pack-lock.json	/^    "nvim-colorizer.lua": {$/;"	o	language:JSON	object:plugins
 nvim-colorizer.lua.branch	lazy-nvim/lazy-lock.json	/^  "nvim-colorizer.lua": { "branch": "master", "commit": "5cfe7fffbd01e17b3c1e14af85d5febdef88bd8/;"	s	language:JSON	object:nvim-colorizer.lua
@@ -17622,7 +17630,7 @@ nvim-lint	lazy-nvim/lazy-lock.json	/^  "nvim-lint": { "branch": "master", "commi
 nvim-lint	nvim-pack/nvim-pack-lock.json	/^    "nvim-lint": {$/;"	o	language:JSON	object:plugins
 nvim-lint.branch	lazy-nvim/lazy-lock.json	/^  "nvim-lint": { "branch": "master", "commit": "eab58b48eb11d7745c11c505e0f3057165902461" },$/;"	s	language:JSON	object:nvim-lint
 nvim-lint.commit	lazy-nvim/lazy-lock.json	/^  "nvim-lint": { "branch": "master", "commit": "eab58b48eb11d7745c11c505e0f3057165902461" },$/;"	s	language:JSON	object:nvim-lint
-nvim-lint.lua	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	1;"	F	language:Lua	epoch:1794738055
+nvim-lint.lua	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	1;"	F	language:Lua	epoch:1796086476
 nvim-lsp-file-operations	lazy-nvim/lazy-lock.json	/^  "nvim-lsp-file-operations": { "branch": "master", "commit": "b9c795d3973e8eec22706af14959bc60c/;"	o	language:JSON
 nvim-lsp-file-operations.branch	lazy-nvim/lazy-lock.json	/^  "nvim-lsp-file-operations": { "branch": "master", "commit": "b9c795d3973e8eec22706af14959bc60c/;"	s	language:JSON	object:nvim-lsp-file-operations
 nvim-lsp-file-operations.commit	lazy-nvim/lazy-lock.json	/^  "nvim-lsp-file-operations": { "branch": "master", "commit": "b9c795d3973e8eec22706af14959bc60c/;"	s	language:JSON	object:nvim-lsp-file-operations
@@ -17634,7 +17642,8 @@ nvim-nio	lazy-nvim/lazy-lock.json	/^  "nvim-nio": { "branch": "master", "commit"
 nvim-nio	nvim-pack/nvim-pack-lock.json	/^    "nvim-nio": {$/;"	o	language:JSON	object:plugins
 nvim-nio.branch	lazy-nvim/lazy-lock.json	/^  "nvim-nio": { "branch": "master", "commit": "21f5324bfac14e22ba26553caf69ec76ae8a7662" },$/;"	s	language:JSON	object:nvim-nio
 nvim-nio.commit	lazy-nvim/lazy-lock.json	/^  "nvim-nio": { "branch": "master", "commit": "21f5324bfac14e22ba26553caf69ec76ae8a7662" },$/;"	s	language:JSON	object:nvim-nio
-nvim-pack-lock.json	nvim-pack/nvim-pack-lock.json	1;"	F	language:JSON	epoch:1795094797
+nvim-notify	nvim-pack/nvim-pack-lock.json	/^    "nvim-notify": {$/;"	o	language:JSON	object:plugins
+nvim-pack-lock.json	nvim-pack/nvim-pack-lock.json	1;"	F	language:JSON	epoch:1796086238
 nvim-treesitter	lazy-nvim/lazy-lock.json	/^  "nvim-treesitter": { "branch": "main", "commit": "4916d6592ede8c07973490d9322f187e07dfefac" },$/;"	o	language:JSON
 nvim-treesitter	nvim-pack/nvim-pack-lock.json	/^    "nvim-treesitter": {$/;"	o	language:JSON	object:plugins
 nvim-treesitter.branch	lazy-nvim/lazy-lock.json	/^  "nvim-treesitter": { "branch": "main", "commit": "4916d6592ede8c07973490d9322f187e07dfefac" },$/;"	s	language:JSON	object:nvim-treesitter
@@ -17683,7 +17692,7 @@ of a	emacs/elpaca/sources/magit/docs/magit.org	/^section, the hunk-internal regi
 of such commands and the several *variants* within each	emacs/elpaca/sources/magit/docs/magit.org	/^several *groups* of such commands and the several *variants* within each$/;"	p	language:Org
 of the	emacs/elpaca/sources/magit/docs/magit.org	/^sections than it is to act on the current section *instead* of the$/;"	p	language:Org
 offline_icon_default	tmux/plugins/tmux-online-status/scripts/online_status_icon.sh	/^offline_icon_default() {$/;"	f	language:Sh
-oil.lua	nvim-pack/lua/pLAyME/setup-pack/oil.lua	1;"	F	language:Lua	epoch:1795856063
+oil.lua	nvim-pack/lua/pLAyME/setup-pack/oil.lua	1;"	F	language:Lua	epoch:1796051990
 oil.nvim	nvim-pack/nvim-pack-lock.json	/^    "oil.nvim": {$/;"	o	language:JSON	object:plugins
 ok_sys	nvim-pack/lua/pLAyME/init.lua	/^                local ok_sys = pcall(vim.system, cmd, { cwd = tu_cwd, text = true }, function(_)$/;"	f	language:Lua
 on_attach	nvim-pack/lsp/clangd.lua	/^  on_attach = function(client, bufnr)$/;"	f	language:Lua
@@ -17882,7 +17891,7 @@ p4-diff-mode-map	emacs/elpaca/sources/evil-collection/modes/p4/evil-collection-p
 p4-filelog-mode-map	emacs/elpaca/sources/evil-collection/modes/p4/evil-collection-p4.el	/^(defvar p4-filelog-mode-map)$/;"	v	language:EmacsLisp
 p4-opened-list-mode-map	emacs/elpaca/sources/evil-collection/modes/p4/evil-collection-p4.el	/^(defvar p4-opened-list-mode-map)$/;"	v	language:EmacsLisp
 p4-status-list-mode-map	emacs/elpaca/sources/evil-collection/modes/p4/evil-collection-p4.el	/^(defvar p4-status-list-mode-map)$/;"	v	language:EmacsLisp
-pack.lua	nvim-pack/lua/pLAyME/pack.lua	1;"	F	language:Lua	epoch:1794738055
+pack.lua	nvim-pack/lua/pLAyME/pack.lua	1;"	F	language:Lua	epoch:1796086230
 package	emacs/elpaca/sources/company-mode/Makefile	/^package: *.el$/;"	t	language:Make
 package-menu	emacs/elpaca/sources/evil-collection/modes/package-menu/README.org	/^* package-menu$/;"	p	language:Org
 package.json	emacs/elpaca/sources/all-the-icons/test/example-dir/package.json	1;"	F	language:JSON	epoch:1794739978
@@ -18617,6 +18626,12 @@ plugins.flutter-tools.nvim.src	nvim-pack/nvim-pack-lock.json	/^      "src": "htt
 plugins.friendly-snippets	nvim-pack/nvim-pack-lock.json	/^    "friendly-snippets": {$/;"	o	language:JSON	object:plugins
 plugins.friendly-snippets.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "7a1c9f7897a4eb078b157a04c7af81e5869215b1",$/;"	s	language:JSON	object:plugins.friendly-snippets
 plugins.friendly-snippets.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/rafamadriz\/friendly-snippets"$/;"	s	language:JSON	object:plugins.friendly-snippets
+plugins.ipynb.nvim	nvim-pack/nvim-pack-lock.json	/^    "ipynb.nvim": {$/;"	o	language:JSON	object:plugins
+plugins.ipynb.nvim.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "9c06504b2597404eceda7da18fd68c0d55edbb4e",$/;"	s	language:JSON	object:plugins.ipynb.nvim
+plugins.ipynb.nvim.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/ajbucci\/ipynb.nvim"$/;"	s	language:JSON	object:plugins.ipynb.nvim
+plugins.jupynium.nvim	nvim-pack/nvim-pack-lock.json	/^    "jupynium.nvim": {$/;"	o	language:JSON	object:plugins
+plugins.jupynium.nvim.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "e531be36ab905d9bbe92096ca289acafbe78054e",$/;"	s	language:JSON	object:plugins.jupynium.nvim
+plugins.jupynium.nvim.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/kiyoon\/jupynium.nvim"$/;"	s	language:JSON	object:plugins.jupynium.nvim
 plugins.lspkind.nvim	nvim-pack/nvim-pack-lock.json	/^    "lspkind.nvim": {$/;"	o	language:JSON	object:plugins
 plugins.lspkind.nvim.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "c7274c48137396526b59d86232eabcdc7fed8a32",$/;"	s	language:JSON	object:plugins.lspkind.nvim
 plugins.lspkind.nvim.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/onsails\/lspkind.nvim"$/;"	s	language:JSON	object:plugins.lspkind.nvim
@@ -18699,6 +18714,9 @@ plugins.nvim-lspconfig.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\
 plugins.nvim-nio	nvim-pack/nvim-pack-lock.json	/^    "nvim-nio": {$/;"	o	language:JSON	object:plugins
 plugins.nvim-nio.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "edcc181a875301dd21840189aa2f2f9ad69fc172",$/;"	s	language:JSON	object:plugins.nvim-nio
 plugins.nvim-nio.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/nvim-neotest\/nvim-nio"$/;"	s	language:JSON	object:plugins.nvim-nio
+plugins.nvim-notify	nvim-pack/nvim-pack-lock.json	/^    "nvim-notify": {$/;"	o	language:JSON	object:plugins
+plugins.nvim-notify.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "8701bece920b38ea289b457f902e2ad184131a5d",$/;"	s	language:JSON	object:plugins.nvim-notify
+plugins.nvim-notify.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/rcarriga\/nvim-notify"$/;"	s	language:JSON	object:plugins.nvim-notify
 plugins.nvim-treesitter	nvim-pack/nvim-pack-lock.json	/^    "nvim-treesitter": {$/;"	o	language:JSON	object:plugins
 plugins.nvim-treesitter.rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "37e52c733ada9d8d544d53a763140ef1ba404353",$/;"	s	language:JSON	object:plugins.nvim-treesitter
 plugins.nvim-treesitter.src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/nvim-treesitter\/nvim-treesitter"$/;"	s	language:JSON	object:plugins.nvim-treesitter
@@ -19268,13 +19286,13 @@ reload-profile	other/Microsoft.PowerShell_profile.ps1	/^function reload-profile 
 reload_sessions.sh	tmux/plugins/tmux-sessionx/scripts/reload_sessions.sh	1;"	F	language:Sh	epoch:1794739408
 reload_tmux_environment	tmux/plugins/tpm/scripts/helpers/tmux_utils.sh	/^reload_tmux_environment() {$/;"	f	language:Sh
 remap.lua	lazy-nvim/lua/pLAyME/remap.lua	1;"	F	language:Lua	epoch:1776683338
-remap.lua	nvim-pack/lua/pLAyME/remap.lua	1;"	F	language:Lua	epoch:1795862358
+remap.lua	nvim-pack/lua/pLAyME/remap.lua	1;"	F	language:Lua	epoch:1796053041
 remove_dir_recursive	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^    local function remove_dir_recursive(dir_path)$/;"	f	language:Lua
 remove_first_char	tmux/plugins/tmux-resurrect/scripts/helpers.sh	/^remove_first_char() {$/;"	f	language:Sh
 remove_from_gitignore	tmux/plugins/tmux-resurrect/lib/tmux-test/setup	/^remove_from_gitignore() {$/;"	f	language:Sh
 remove_old_backups	tmux/plugins/tmux-resurrect/scripts/save.sh	/^remove_old_backups() {$/;"	f	language:Sh
 rename_current_session	tmux/plugins/tmux-resurrect/tests/helpers/expect_helpers.exp	/^proc rename_current_session {name} {$/;"	p	language:Tcl	signature:{name}
-render-markdown.lua	nvim-pack/lua/pLAyME/setup-pack/render-markdown.lua	1;"	F	language:Lua	epoch:1795695559
+render-markdown.lua	nvim-pack/lua/pLAyME/setup-pack/render-markdown.lua	1;"	F	language:Lua	epoch:1796083086
 render-markdown.nvim	lazy-nvim/lazy-lock.json	/^  "render-markdown.nvim": { "branch": "main", "commit": "0fd43fb4b1f073931c4b481f5f3b7cea3749e19/;"	o	language:JSON
 render-markdown.nvim	nvim-pack/nvim-pack-lock.json	/^    "render-markdown.nvim": {$/;"	o	language:JSON	object:plugins
 render-markdown.nvim.branch	lazy-nvim/lazy-lock.json	/^  "render-markdown.nvim": { "branch": "main", "commit": "0fd43fb4b1f073931c4b481f5f3b7cea3749e19/;"	s	language:JSON	object:render-markdown.nvim
@@ -19305,6 +19323,7 @@ resolve_addr_expr	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^    local funct
 resolve_addr_info	nvim-pack/scripts/gdb_wine_tools.py	/^def resolve_addr_info(expr):$/;"	f	language:Python	access:public	signature:(expr)
 resolve_c_compile_env	nvim-pack/lua/pLAyME/init.lua	/^local function resolve_c_compile_env(bufnr)$/;"	f	language:Lua
 resolve_dap_binary	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^    local function resolve_dap_binary(platform_kind)$/;"	f	language:Lua
+resolve_linter_cmd	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	/^local function resolve_linter_cmd(name)$/;"	f	language:Lua
 resolve_rel_path	nvim-pack/lua/pLAyME/init.lua	/^local function resolve_rel_path(base_dir, p)$/;"	f	language:Lua
 resolve_wine_attach_exe	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^    local function resolve_wine_attach_exe()$/;"	f	language:Lua
 resolve_wine_prefix	nvim-pack/lua/pLAyME/setup-pack/nvim-dap.lua	/^    local function resolve_wine_prefix(exe_path, root)$/;"	f	language:Lua
@@ -19375,11 +19394,13 @@ rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "72a05f62c52241bc7441c820eb5394
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "74b06c6c75e4eeb3108ec01852001636d85a932b",$/;"	s	language:JSON	object:plugins.plenary.nvim
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "761d376b5fbe6b21f659432ffadc1205c660176c",$/;"	s	language:JSON	object:plugins.mason-lspconfig.nvim
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "7a1c9f7897a4eb078b157a04c7af81e5869215b1",$/;"	s	language:JSON	object:plugins.friendly-snippets
+rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "8701bece920b38ea289b457f902e2ad184131a5d",$/;"	s	language:JSON	object:plugins.nvim-notify
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "882c996cf28183f4d63640de0b4c02ec886d01f2",$/;"	s	language:JSON	object:plugins.snacks.nvim
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "8c65c6b02e8434e5360fc78097e489c05e899697",$/;"	s	language:JSON	object:plugins.vim-dadbod-completion
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "9534101808cc320eef003129a40cab04b026a20c",$/;"	s	language:JSON	object:plugins.vim-blade
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "98d9cb5c2c38532bd9bdb481067b20fea8f32e90",$/;"	s	language:JSON	object:plugins.cmp_luasnip
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "9a10e096703966335bd5c46c8c875d5b0690dade",$/;"	s	language:JSON	object:plugins.mason-nvim-dap.nvim
+rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "9c06504b2597404eceda7da18fd68c0d55edbb4e",$/;"	s	language:JSON	object:plugins.ipynb.nvim
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "9e0201673e08e997e7cf52afca5565c70bd117f3",$/;"	s	language:JSON	object:plugins.fidget.nvim
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "a1baee01fca7aab4b238c7fe017a7e2114482d6b",$/;"	s	language:JSON	object:plugins.ramboe-dotnet-utils
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "a67f826164c38c836fc6060f32b275c4c43317a7",$/;"	s	language:JSON	object:plugins.render-markdown.nvim
@@ -19397,6 +19418,7 @@ rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "cd4ee08a988deb47ac3726f418fb27
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "cde4fb2968704aae5c18b7f8a9bc2508767bb78d",$/;"	s	language:JSON	object:plugins.nvim-emmet
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "cfa2d58f4537aca6ca83e2de1a0d9f1491121264",$/;"	s	language:JSON	object:plugins.nvim-dap
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "d3733d933833a0e59b813ecec99341527adf0c28",$/;"	s	language:JSON	object:plugins.oil.nvim
+rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "e531be36ab905d9bbe92096ca289acafbe78054e",$/;"	s	language:JSON	object:plugins.jupynium.nvim
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "ea8c7d0e7d0ab184e8e82b88a777e50277eba744",$/;"	s	language:JSON	object:plugins.mini.splitjoin
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "edcc181a875301dd21840189aa2f2f9ad69fc172",$/;"	s	language:JSON	object:plugins.nvim-nio
 rev	nvim-pack/nvim-pack-lock.json	/^      "rev": "edefef779ab08ce1a4a404713e3012b0d202bd35",$/;"	s	language:JSON	object:plugins.nvim
@@ -19936,7 +19958,7 @@ smoke.lua	emacs/elpaca/sources/lua-mode/test/indentation-tests/smoke.lua	1;"	F	l
 smtpmail-queue-dir	emacs/elpaca/sources/evil-collection/modes/mu4e/evil-collection-mu4e-1.8.el	/^(defvar smtpmail-queue-dir)$/;"	v	language:EmacsLisp
 smtpmail-send-queued-mail	emacs/elpaca/sources/evil-collection/modes/mu4e/evil-collection-mu4e-1.8.el	/^(defvar smtpmail-send-queued-mail)$/;"	v	language:EmacsLisp
 snacks.lua	lazy-nvim/lua/pLAyME/lazy/snacks.lua	1;"	F	language:Lua	epoch:1776672205
-snacks.lua	nvim-pack/lua/pLAyME/setup-pack/snacks.lua	1;"	F	language:Lua	epoch:1794738055
+snacks.lua	nvim-pack/lua/pLAyME/setup-pack/snacks.lua	1;"	F	language:Lua	epoch:1796083121
 snacks.nvim	lazy-nvim/lazy-lock.json	/^  "snacks.nvim": { "branch": "main", "commit": "ad9ede6a9cddf16cedbd31b8932d6dcdee9b716e" },$/;"	o	language:JSON
 snacks.nvim	nvim-pack/nvim-pack-lock.json	/^    "snacks.nvim": {$/;"	o	language:JSON	object:plugins
 snacks.nvim.branch	lazy-nvim/lazy-lock.json	/^  "snacks.nvim": { "branch": "main", "commit": "ad9ede6a9cddf16cedbd31b8932d6dcdee9b716e" },$/;"	s	language:JSON	object:snacks.nvim
@@ -19978,6 +20000,7 @@ src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/L3MON4D3
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/MeanderingProgrammer\/render-markdown.nvim"$/;"	s	language:JSON	object:plugins.render-markdown.nvim
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/NvChad\/nvim-colorizer.lua"$/;"	s	language:JSON	object:plugins.nvim-colorizer.lua
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/WhoIsSethDaniel\/mason-tool-installer.nvim"$/;"	s	language:JSON	object:plugins.mason-tool-installer.nvim
+src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/ajbucci\/ipynb.nvim"$/;"	s	language:JSON	object:plugins.ipynb.nvim
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/andrew-george\/telescope-themes"$/;"	s	language:JSON	object:plugins.telescope-themes
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/catppuccin\/nvim"$/;"	s	language:JSON	object:plugins.nvim
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/echasnovski\/mini.comment"$/;"	s	language:JSON	object:plugins.mini.comment
@@ -19997,6 +20020,7 @@ src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/jay-babu
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/jwalton512\/vim-blade"$/;"	s	language:JSON	object:plugins.vim-blade
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/kevinhwang91\/nvim-ufo"$/;"	s	language:JSON	object:plugins.nvim-ufo
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/kevinhwang91\/promise-async"$/;"	s	language:JSON	object:plugins.promise-async
+src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/kiyoon\/jupynium.nvim"$/;"	s	language:JSON	object:plugins.jupynium.nvim
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/kristijanhusak\/vim-dadbod-completion"$/;"	s	language:JSON	object:plugins.vim-dadbod-completion
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/kristijanhusak\/vim-dadbod-ui"$/;"	s	language:JSON	object:plugins.vim-dadbod-ui
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/leoluz\/nvim-dap-go"$/;"	s	language:JSON	object:plugins.nvim-dap-go
@@ -20018,6 +20042,7 @@ src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/rabrooks
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/rafamadriz\/friendly-snippets"$/;"	s	language:JSON	object:plugins.friendly-snippets
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/ramboe\/ramboe-dotnet-utils"$/;"	s	language:JSON	object:plugins.ramboe-dotnet-utils
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/rcarriga\/nvim-dap-ui"$/;"	s	language:JSON	object:plugins.nvim-dap-ui
+src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/rcarriga\/nvim-notify"$/;"	s	language:JSON	object:plugins.nvim-notify
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/roobert\/tailwindcss-colorizer-cmp.nvim"$/;"	s	language:JSON	object:plugins.tailwindcss-colorizer-cmp.nvim
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/saadparwaiz1\/cmp_luasnip"$/;"	s	language:JSON	object:plugins.cmp_luasnip
 src	nvim-pack/nvim-pack-lock.json	/^      "src": "https:\/\/github.com\/seblyng\/roslyn.nvim"$/;"	s	language:JSON	object:plugins.roslyn.nvim
@@ -20547,6 +20572,7 @@ trouble.nvim.branch	lazy-nvim/lazy-lock.json	/^  "trouble.nvim": { "branch": "ma
 trouble.nvim.commit	lazy-nvim/lazy-lock.json	/^  "trouble.nvim": { "branch": "main", "commit": "bd67efe408d4816e25e8491cc5ad4088e708a69a" },$/;"	s	language:JSON	object:trouble.nvim
 troubleshooting.md	tmux/plugins/tmux/docs/guides/troubleshooting.md	1;"	F	language:Markdown	epoch:1794739408
 trunclog	bashrc/bashrc.sh	/^trunclog() {$/;"	f	language:Sh
+try_lint_safe	nvim-pack/lua/pLAyME/setup-pack/nvim-lint.lua	/^local function try_lint_safe(bufnr, notify_missing)$/;"	f	language:Lua
 try_quickfix_or_tmux	nvim-pack/lua/pLAyME/remap.lua	/^local function try_quickfix_or_tmux(dir)$/;"	f	language:Lua
 try_tmux	nvim-pack/lua/pLAyME/remap.lua	/^local function try_tmux(dir)$/;"	f	language:Lua
 tryout	emacs/elpaca/sources/lua-mode/Makefile	/^tryout:$/;"	t	language:Make

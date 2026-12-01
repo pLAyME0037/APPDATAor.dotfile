@@ -62,8 +62,9 @@ vim.keymap.set("n", "<leader>pb", "<C-^>", { desc = "Switch to Previous Buffer" 
 vim.keymap.set("n", "<leader>k", "<cmd>lnext<CR>zz", { desc = "Location list next" })
 vim.keymap.set("n", "<leader>j", "<cmd>lprevious<CR>zz", { desc = "Location list prev" })
 
-vim.keymap.set("n", "<leader>ls", "<cmd>!pwd && ls -laFh --group-directories-first<CR>", { silent = true })
-vim.keymap.set("n", "<leader>x", "<cmd>!chmod +x %<CR>", { silent = true })
+vim.keymap.set("n", "<leader>ls", "<cmd>!pwd && ls -laFh --group-directories-first<CR>g<", { silent = true })
+vim.keymap.set("n", "<leader>lc", function() print(vim.fn.expand("%:p:h")) end, { silent = true })
+vim.keymap.set("n", "<leader>chx", "<cmd>!chmod +x %<CR>", { silent = true })
 vim.keymap.set("n", "<leader>nl", "081lF i<CR><Esc>")
 
 vim.keymap.set("n", "<leader>sv", "<C-w>v", { desc = "Split window vertically." })

@@ -26,7 +26,7 @@ hl.monitor({
     output   = "HDMI-A-1",
     -- mode     = "1024x768@60",
     mode     = "preferred",
-    position = "1920x0",
+    -- position = "1920x0",
     scale    = "1",
     mirror   = "eDP-1"
 })
@@ -54,7 +54,6 @@ local menu        = "rofi -show drun -drun-reload"
 hl.on("hyprland.start", function ()
   -- access windows partition
   hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1")
-  hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
   -- script
   hl.exec_cmd("~/.config/hypr/scripts/battery_check.sh")
   hl.exec_cmd("~/.config/hypr/scripts/chWall.sh /mnt/disk2/github/wallpapers/wallpaper/b-396.jpg")
@@ -86,10 +85,10 @@ hl.env("XDG_SESSION_DESKTOP", "Hyprland")
 
 -- Qt Variables
 hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
-hl.env("QT_QPA_PLATFORM", "wayland;xcb")
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("QT_SCALE_FACTOR", "1.25")
+hl.env("GRIMBLAST_EDITOR", "swappy -f")
 
 hl.env("GDK_DPI_SCALE", "1.25")
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
@@ -146,11 +145,11 @@ hl.config({
         gaps_in  = 2,
         gaps_out = 3,
 
-        border_size = 1,
+        border_size = 2,
 
         col = {
-            active_border   = { colors = {"rgba(89b4faee)", "rgba(b4befeee)"}, angle = 45 },
-            inactive_border = "rgba(595959aa)",
+            active_border   = { colors = {"rgba(89b4faee)", "rgba(a6e3a1ee)"}, angle = 1200 },
+            inactive_border = "rgba(b4befeaa)",
         },
 
         -- Set to true to enable resizing windows by clicking and dragging on borders and gaps
@@ -186,7 +185,7 @@ hl.config({
     },
 
     animations = {
-        enabled = false,
+        enabled = true,
     },
 })
 
@@ -324,12 +323,13 @@ local mainMod = "SUPER" -- Sets "Windows" key as main modifier
 local shftMod = "SUPER + SHIFT" -- Sets "Windows" key as main modifier
 
 -- Example binds, see https://wiki.hypr.land/Configuring/Basics/Binds/ for more
-hl.bind(mainMod .. " +  Return", hl.dsp.exec_cmd(terminal))
+hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
 local closeWindowBind = hl.bind(mainMod .. " + Q", hl.dsp.window.close())
 -- closeWindowBind:set_enabled(false)
+hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd(menu))
+
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
 hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mainMod .. " + Space", hl.dsp.exec_cmd(menu))
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit"))    -- dwindle only
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle"}))
@@ -337,12 +337,20 @@ hl.bind(shftMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle"}))
 hl.bind(mainMod .. " + B", hl.dsp.exec_cmd("~/.config/brave-css/brave-css"))
 hl.bind(shftMod .. " + B", hl.dsp.exec_cmd("~/.config/brave-css/brave-plain"))
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("Telegram"))
-hl.bind(mainMod .. " + W", hl.dsp.exec_cmd("killall -9 waybar && waybar &"))
+
+-- hl.bind(shftMod .. " + T", hl.dsp.exec_cmd("killall -9 waybar"))
+-- hl.bind(mainMod .. " + T", hl.dsp.exec_cmd("waybar &"))
+hl.bind(shftMod .. " + T", hl.dsp.exec_cmd("pkill -x quickshell;"))
+hl.bind(mainMod .. " + T", hl.dsp.exec_cmd("quickshell"))
+
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("~/.config/quickshell/lock.sh"))
-hl.bind("PRINT",           hl.dsp.exec_cmd("grim ~/Pictures/$(date +'%Y-%m-%d-%H%M%S_grim.png')"))
 hl.bind(shftMod .. " + M", hl.dsp.exec_cmd("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'"))
-hl.bind(shftMod .. " + PRINT", hl.dsp.exec_cmd("grim -g '$(slurp)' - | wl-copy"))
-hl.bind(mainMod .. " + PRINT", hl.dsp.exec_cmd("grim -g '$(slurp)' - | swappy -f -"))
+
+hl.bind("PRINT",                     hl.dsp.exec_cmd("grimblast --notify copysave output"))
+hl.bind("CTRL + PRINT",              hl.dsp.exec_cmd("grimblast --notify copysave screen"))
+hl.bind(mainMod .. " + CTRL + PRINT",hl.dsp.exec_cmd("grimblast --notify copysave active"))
+hl.bind(shftMod .. " + PRINT",       hl.dsp.exec_cmd("grimblast --notify --freeze copy area"))
+hl.bind(mainMod .. " + PRINT",       hl.dsp.exec_cmd("grimblast --freeze edit area"))
 
 -- Move focus with mainMod + arrow keys
 hl.bind(shftMod .. " + l", hl.dsp.focus({ direction = "left" }))

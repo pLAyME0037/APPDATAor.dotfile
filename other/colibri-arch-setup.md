@@ -500,9 +500,13 @@ COLI_VULKAN=1 ./c/coli web --model ~/colibri-models/qwen36-35b --host 127.0.0.1 
 ```
 
 ```sh
-colibri.ask() {
-    if [ "$#" -eq 0 ]; then
-        printf 'usage: colibri.ask <prompt>\n' >&2
+colibri_ask() {
+    local repo_dir="${HOME}/github/colibri"
+    local coli_bin="${repo_dir}/c/coli"
+    local model_dir="${HOME}/colibri-models/qwen36-35b"
+    local agent_py="${HOME}/github/colibri-agent/agent.py"
+    if [ ! -x "${coli_bin}" ] || [ ! -d "${model_dir}" ] || [ ! -f "${agent_py}" ]; then
+        printf 'missing required path: %s | %s | %s\n' "${coli_bin}" "${model_dir}" "${agent_py}" >&2
         return 1
     fi
 
@@ -510,33 +514,63 @@ colibri.ask() {
     local port="8000"
     local base_url="http://${host}:${port}"
     local log_file="/tmp/colibri-web.log"
+    local unit="colibri-serve"
+    local started_unit=0
 
     if ! curl -sf "${base_url}/v1/models" >/dev/null 2>&1; then
-        if ! ss -tln | awk -v addr="${host}:${port}" 'nr > 1 && $4 == addr { found = 1 } end { exit !found }'; then
-            (
-                cd ~/github/colibri || exit 1
-                nohup env coli_vulkan=1 ./c/coli web \
-                    --model ~/colibri-models/qwen36-35b \
+        if ! ss -tln | awk -v addr="${host}:${port}" 'NR > 1 && $4 == addr { found = 1 } END { exit !found }'; then
+            systemctl --user reset-failed "${unit}" >/dev/null 2>&1 || true
+            if ! systemd-run --user \
+                --unit="${unit}" \
+                --working-directory="${repo_dir}" \
+                -p OOMScoreAdjust=500 \
+                -p "StandardOutput=file:${log_file}" \
+                -p "StandardError=file:${log_file}" \
+                -E COLI_VULKAN=1 \
+                -E COLI_VK_TIER_HOST=0 \
+                -E COLI_PREFIX_STORE_MB=512 \
+                "${coli_bin}" serve \
+                    --model "${model_dir}" \
                     --host "${host}" \
                     --port "${port}" \
-                    --auto-tier >"${log_file}" 2>&1 &
-            )
+                    --cap 32 \
+                    --ctx 8192 >/dev/null; then
+                printf 'failed to start %s\n' "${unit}" >&2
+                return 1
+            fi
+            started_unit=1
         fi
 
         local wait_s=0
         while ! curl -sf "${base_url}/v1/models" >/dev/null 2>&1; do
+            if [ "${started_unit}" -eq 1 ] && ! systemctl --user is-active --quiet "${unit}"; then
+                printf '%s exited during startup; check %s\n' "${unit}" "${log_file}" >&2
+                return 1
+            fi
             wait_s=$((wait_s + 1))
             if [ "${wait_s}" -ge 120 ]; then
                 printf 'colibri server not ready on %s; check %s\n' "${base_url}" "${log_file}" >&2
                 return 1
             fi
-            sleep 1
+            /usr/bin/sleep 1
         done
     fi
 
-    local ifs=' '
+    if [ "$#" -eq 0 ]; then
+        python3 "${agent_py}" --skill caveman
+        return $?
+    fi
+
+    case "$1" in
+    -*)
+        python3 "${agent_py}" --skill caveman "$@"
+        return $?
+        ;;
+    esac
+
+    local IFS=' '
     local prompt="$*"
-    python3 ~/github/colibri-agent/agent.py --prompt "use caveman skill. ${prompt}"
+    python3 "${agent_py}" --skill caveman --prompt "${prompt}"
 }
 ```
 

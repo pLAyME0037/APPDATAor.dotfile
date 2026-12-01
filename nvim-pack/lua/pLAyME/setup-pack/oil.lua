@@ -39,7 +39,7 @@ require("oil").setup({
         ["gx"] = "actions.open_external",
         ["g."] = { "actions.toggle_hidden", mode = "n" },
         ["g\\"] = { "actions.toggle_trash", mode = "n" },
-        ["ll"] = {
+        ["la"] = {
             desc = "Toggle file detail view",
             mode = "n",
             callback = function()

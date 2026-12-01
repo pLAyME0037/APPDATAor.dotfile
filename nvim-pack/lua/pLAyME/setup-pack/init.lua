@@ -15,6 +15,7 @@ local modules = {
     "pLAyME.setup-pack.nvim-lint",
     "pLAyME.setup-pack.nvim-dap",
     "pLAyME.setup-pack.flutter",
+    "pLAyME.setup-pack.jupytor",
 }
 
 for _, mod in ipairs(modules) do

@@ -29,6 +29,14 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 -- vim.cmd(string.format([[highlight Headline6Fg guibg=%s guifg=%s gui=bold]], "#1F2335", "#c0caf5"))
 
 require("render-markdown").setup({
+    file_types = { "markdown", "ipynb" },
+    overrides = {
+        filetype = {
+            ipynb = {
+                anti_conceal = { enabled = false },
+            },
+        },
+    },
     heading = {
         sign = false,
         icons = { "󰎤 ", "󰎧 ", "󰎪 ", "󰎭 ", "󰎱 ", "󰎳 " },

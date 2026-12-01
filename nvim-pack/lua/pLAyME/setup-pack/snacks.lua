@@ -8,6 +8,7 @@ require("snacks").setup({
         }
     },
     input = { enabled = true },
+    image = { enabled = true },
     quickfile = {
         enabled = true,
         exclude = { "latex" },

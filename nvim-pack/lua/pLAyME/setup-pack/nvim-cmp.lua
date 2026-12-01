@@ -2,6 +2,7 @@ local cmp = require("cmp")
 local has_luasnip, luasnip = pcall(require, "luasnip")
 local lspkind = require("lspkind")
 local colorizer = require("tailwindcss-colorizer-cmp").formatter
+local compare = cmp.config.compare
 
 local rhs = function(keys)
     return vim.keycode(keys)
@@ -118,7 +119,15 @@ cmp.setup({
                 end,
             },
         },
-    }),
+}),
+    sorting = {
+        priority_weight = 1.0,
+        comparators = {
+            compare.score,
+            compare.recently_used,
+            compare.locality,
+        },
+    },
     mapping = cmp.mapping.preset.insert({
         ["<C-e>"] = cmp.mapping.abort(),
         ["<C-d>"] = cmp.mapping(function()

@@ -103,10 +103,7 @@ vim.pack.add({
     { src = "https://github.com/folke/snacks.nvim" },
 
 -- treesitter:
-    {
-        src = "https://github.com/nvim-treesitter/nvim-treesitter",
-        -- version = "main"
-    },
+    { src = "https://github.com/nvim-treesitter/nvim-treesitter", },
 
 -- oil:
     { src = "https://github.com/stevearc/oil.nvim" },
@@ -131,8 +128,12 @@ vim.pack.add({
     -- { src = 'https://github.com/adalessa/laravel.nvim' },
     { src = 'https://github.com/jwalton512/vim-blade' },
 
--- dotnet
+    -- dotnet
     { src = 'https://github.com/GustavEikaas/easy-dotnet.nvim' },
     { src = 'https://github.com/seblyng/roslyn.nvim' },
+
+-- python jupytor
+   { src = 'https://github.com/ajbucci/ipynb.nvim' },
+
     -- { src = 'https://github.com/' },
 })

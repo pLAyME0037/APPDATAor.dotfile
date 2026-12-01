@@ -44,6 +44,14 @@
       "rev": "7a1c9f7897a4eb078b157a04c7af81e5869215b1",
       "src": "https://github.com/rafamadriz/friendly-snippets"
     },
+    "ipynb.nvim": {
+      "rev": "9c06504b2597404eceda7da18fd68c0d55edbb4e",
+      "src": "https://github.com/ajbucci/ipynb.nvim"
+    },
+    "jupynium.nvim": {
+      "rev": "e531be36ab905d9bbe92096ca289acafbe78054e",
+      "src": "https://github.com/kiyoon/jupynium.nvim"
+    },
     "lspkind.nvim": {
       "rev": "c7274c48137396526b59d86232eabcdc7fed8a32",
       "src": "https://github.com/onsails/lspkind.nvim"
@@ -155,6 +163,10 @@
     "nvim-nio": {
       "rev": "edcc181a875301dd21840189aa2f2f9ad69fc172",
       "src": "https://github.com/nvim-neotest/nvim-nio"
+    },
+    "nvim-notify": {
+      "rev": "8701bece920b38ea289b457f902e2ad184131a5d",
+      "src": "https://github.com/rcarriga/nvim-notify"
     },
     "nvim-treesitter": {
       "rev": "37e52c733ada9d8d544d53a763140ef1ba404353",

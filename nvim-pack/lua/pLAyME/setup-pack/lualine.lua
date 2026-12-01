@@ -1,4 +1,5 @@
 local has_dotnet, dotnet = pcall(require, "easy-dotnet")
+local has_ipynb_kernel, ipynb_kernel = pcall(require, "ipynb.kernel")
 local lualine = require("lualine")
 
 local colors = {
@@ -75,6 +76,14 @@ local lualine_x = {
         color = { fg = "#cba6f7" },
     },
 }
+
+if has_ipynb_kernel then
+    table.insert(lualine_x, {
+        ipynb_kernel.statusline,
+        cond = ipynb_kernel.statusline_visible,
+        color = ipynb_kernel.statusline_color,
+    })
+end
 
 if has_dotnet and dotnet.lualine then
     table.insert(lualine_x, dotnet.lualine.active_project)
