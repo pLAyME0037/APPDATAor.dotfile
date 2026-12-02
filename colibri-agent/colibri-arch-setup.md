@@ -220,7 +220,7 @@ cd colibri
 ```
 
 ### Step 3 Findings
-- Cloned `JustVugg/colibri` into `~/Projects/github/colibri`.
+- Cloned `JustVugg/colibri` into `~/github/colibri`.
 - `./start-here.sh --list` detected `Vulkan` support and `108 GB` free space in
   the default model path (`~/colibri-models` on `/dev/sda7`).
 - **RAM-only option:** `inkling2-mini-iq2` (9 GB, ~7.5 tok/s Vulkan, recommended `*`).
@@ -246,7 +246,7 @@ e.g.
 ### Commands to Run After Setup Finishes
 Once `start-here.sh` completes (and prints the `http://127.0.0.1:8000/` URL or
 prompt), run these read-only checks in a second terminal inside
-`~/Projects/github/colibri` (do not run a second model server while port 8000 is
+`~/github/colibri` (do not run a second model server while port 8000 is
 active):
 
 ```bash
@@ -467,12 +467,13 @@ time curl -s http://127.0.0.1:8000/v1/chat/completions \
   `qwen3.6-colibri` (`285` prompt tokens + `25` completion tokens in `124.46s`).
 - **Agent Implementation (`agent.py` + `test_agent.py`):**
   - Python stdlib only (`urllib.request`, `json`, `subprocess`, `shlex`), zero
-    external RAM overhead, `300s` HTTP timeout.
-  - Security gates: `resolve_safe_path` locks file tools inside `workspace/`
-    (blocking `..` traversal, external absolute paths, and symlink escapes);
-    `validate_shell_command` enforces `30s` timeout, `12 KB` output cap,
-    scrubbed `HOME`, and destructive-command blocking with no `[y/N]` prompt.
-  - Unit tests: `4/4` passed in `0.012s`.
+    external RAM overhead, `600s` HTTP timeout, `--no-think` / `--reasoning-effort`,
+    and dynamic context compaction via `/v1/models`.
+  - Security gates: `authorize_path` locks file tools inside `workspace/` (with
+    explicit `[Y/n]` confirmation for external paths and symlink/sensitive-path
+    blocking across `read_file`/`glob_files`/`grep_files`); `validate_shell_command`
+    enforces `60s` timeout, `12 KB` output cap, `[Y/n]` confirmation, and blocks
+    destructive commands, `$'...'`/comment/wrapper bypasses, and `xargs` escapes.
 - **Live `SKILL.md` Benchmark (`qwen3.6-colibri`):**
   - Prompt 1 (`caveman` skill + `write_file` + `run_shell` for `hello.py`):
     - Round 1 (`load_skill`): `130.81s` (`prompt=606`, `out=27`, `0.21 tok/s`)
@@ -491,12 +492,13 @@ agent.py: error: unrecognized arguments: use python3 command to calulate 3.50Ghz
 ```
 
 ## Final Notes & Cleanup
-- Keep `~/github/colibri` clean by optionally moving `agent.py`,
-  `test_agent.py`, `SKILL/`, and `workspace/` to `~/github/colibri-agent/`.
+- Keep `~/github/colibri` clean by placing `agent.py`, `test_agent.py`,
+  `SKILL/`, and `workspace/` in `/mnt/disk2/github/APPDATAor.dotfile/colibri-agent/`.
 - Start Colibri server manually any time with:
 ```sh
 cd ~/github/colibri && \
-COLI_VULKAN=1 ./c/coli web --model ~/colibri-models/qwen36-35b --host 127.0.0.1 --port 8000 --auto-tier
+COLI_VULKAN=1 COLI_VK_TIER_HOST=0 COLI_VK_TIER_RESERVE_GB=1.35 \
+  ./c/coli web --model ~/colibri-models/qwen36-35b --host 127.0.0.1 --port 8000 --auto-tier
 ```
 
 ```sh
@@ -504,10 +506,9 @@ colibri_ask() {
     local repo_dir="${HOME}/github/colibri"
     local coli_bin="${repo_dir}/c/coli"
     local model_dir="${HOME}/colibri-models/qwen36-35b"
-    local agent_py="${HOME}/github/colibri-agent/agent.py"
-    if [ ! -x "${coli_bin}" ] || [ ! -d "${model_dir}" ] || [ ! -f "${agent_py}" ]; then
-        printf 'missing required path: %s | %s | %s\n' "${coli_bin}" "${model_dir}" "${agent_py}" >&2
-        return 1
+    local agent_py="/mnt/disk2/github/APPDATAor.dotfile/colibri-agent/agent.py"
+    if [ ! -f "${agent_py}" ]; then
+        agent_py="${HOME}/Projects/github/APPDATAor.dotfile/colibri-agent/agent.py"
     fi
 
     local host="127.0.0.1"
@@ -515,25 +516,62 @@ colibri_ask() {
     local base_url="http://${host}:${port}"
     local log_file="/tmp/colibri-web.log"
     local unit="colibri-serve"
+
+    if [ "$1" = "--stop" ]; then
+        systemctl --user stop "${unit}" >/dev/null 2>&1 || true
+        systemctl --user reset-failed "${unit}" >/dev/null 2>&1 || true
+        printf 'stopped %s\n' "${unit}" >&2
+        return 0
+    fi
+    if [ "$1" = "--status" ]; then
+        if systemctl --user status "${unit}" >/dev/null 2>&1; then
+            systemctl --user status "${unit}" --no-pager || true
+        else
+            printf '%s: inactive\n' "${unit}" >&2
+        fi
+        curl -sf "${base_url}/v1/models" && printf '\n' || printf 'API offline on %s\n' "${base_url}" >&2
+        nvidia-smi --query-gpu=memory.used,memory.free,memory.total --format=csv,noheader 2>/dev/null | awk -F', ' '{ printf "VRAM: used=%s free=%s total=%s\n", $1, $2, $3 }' || true
+        return 0
+    fi
+
+    if [ ! -x "${coli_bin}" ] || [ ! -d "${model_dir}" ] || [ ! -f "${agent_py}" ]; then
+        printf 'missing required path: %s | %s | %s\n' "${coli_bin}" "${model_dir}" "${agent_py}" >&2
+        return 1
+    fi
+
     local started_unit=0
 
     if ! curl -sf "${base_url}/v1/models" >/dev/null 2>&1; then
-        if ! ss -tln | awk -v addr="${host}:${port}" 'NR > 1 && $4 == addr { found = 1 } END { exit !found }'; then
+        local port_bound=0
+        if ss -tln | awk -v addr="${host}:${port}" 'NR > 1 && $4 == addr { found = 1 } END { exit !found }'; then
+            port_bound=1
+        fi
+        if [ "${port_bound}" -eq 1 ] && ! systemctl --user is-active --quiet "${unit}"; then
+            printf 'port %s:%s is already bound by another process (not %s)\n' "${host}" "${port}" "${unit}" >&2
+            ss -tlnp "sport = :${port}" >&2
+            return 1
+        fi
+        if [ "${port_bound}" -eq 0 ]; then
             systemctl --user reset-failed "${unit}" >/dev/null 2>&1 || true
             if ! systemd-run --user \
                 --unit="${unit}" \
                 --working-directory="${repo_dir}" \
                 -p OOMScoreAdjust=500 \
+                -p Nice=10 \
+                -p IOSchedulingClass=best-effort \
+                -p IOSchedulingPriority=6 \
+                -p MemoryHigh=11G \
                 -p "StandardOutput=file:${log_file}" \
                 -p "StandardError=file:${log_file}" \
                 -E COLI_VULKAN=1 \
                 -E COLI_VK_TIER_HOST=0 \
+                -E COLI_VK_TIER_RESERVE_GB="${COLI_VK_TIER_RESERVE_GB:-1.35}" \
                 -E COLI_PREFIX_STORE_MB=512 \
                 "${coli_bin}" serve \
                     --model "${model_dir}" \
                     --host "${host}" \
                     --port "${port}" \
-                    --cap 32 \
+                    --cap 48 \
                     --ctx 8192 >/dev/null; then
                 printf 'failed to start %s\n' "${unit}" >&2
                 return 1
@@ -556,21 +594,96 @@ colibri_ask() {
         done
     fi
 
-    if [ "$#" -eq 0 ]; then
-        python3 "${agent_py}" --skill caveman
-        return $?
+    local -a agent_args=()
+    local -a positional=()
+    local use_default_skill=1
+    local has_explicit_input=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+        --no-skill)
+            use_default_skill=0
+            shift
+            ;;
+        --skill)
+            use_default_skill=0
+            if [ "$#" -lt 2 ]; then
+                printf 'missing value for %s\n' "$1" >&2
+                return 1
+            fi
+            agent_args+=("$1" "$2")
+            shift 2
+            ;;
+        --url|--model|--workspace|--skills|--max-tokens|--max-rounds|--reasoning-effort|-r|--ref-file)
+            if [ "$#" -lt 2 ]; then
+                printf 'missing value for %s\n' "$1" >&2
+                return 1
+            fi
+            agent_args+=("$1" "$2")
+            shift 2
+            ;;
+        --prompt|-f|--prompt-file|-t|--todo-file)
+            if [ "$#" -lt 2 ]; then
+                printf 'missing value for %s\n' "$1" >&2
+                return 1
+            fi
+            has_explicit_input=1
+            agent_args+=("$1" "$2")
+            shift 2
+            ;;
+        --plan|-p)
+            agent_args+=("--plan")
+            shift
+            ;;
+        --step|--no-think|--no-tools|-h|--help)
+            agent_args+=("$1")
+            shift
+            ;;
+        --)
+            shift
+            while [ "$#" -gt 0 ]; do
+                positional+=("$1")
+                shift
+            done
+            ;;
+        -*)
+            agent_args+=("$1")
+            shift
+            ;;
+        *)
+            positional+=("$1")
+            shift
+            ;;
+        esac
+    done
+
+    if [ "${use_default_skill}" -eq 1 ]; then
+        agent_args=("--skill" "caveman" "${agent_args[@]}")
     fi
 
-    case "$1" in
-    -*)
-        python3 "${agent_py}" --skill caveman "$@"
-        return $?
-        ;;
-    esac
+    if [ "${#positional[@]}" -gt 0 ]; then
+        if [ "${has_explicit_input}" -eq 1 ]; then
+            printf 'cannot combine positional prompt with --prompt/--prompt-file/--todo-file\n' >&2
+            return 1
+        fi
+        local IFS=' '
+        local joined_prompt="${positional[*]}"
+        agent_args+=("--prompt" "${joined_prompt}")
+    fi
 
-    local IFS=' '
-    local prompt="$*"
-    python3 "${agent_py}" --skill caveman --prompt "${prompt}"
+    python3 "${agent_py}" "${agent_args[@]}"
 }
 ```
 
+### Verification After Applying Patches
+
+```sh
+cd /mnt/disk2/github/APPDATAor.dotfile/colibri-agent
+python3 -m unittest -v test_agent.py
+```
+
+Restart running `colibri-serve` unit so new VRAM reserve (`1.25` GiB) and `MemoryHigh=11G` apply:
+
+```sh
+colibri_ask --stop && colibri_ask --status
+```

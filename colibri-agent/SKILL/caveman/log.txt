@@ -1,0 +1,1 @@
+[caveman] Done: created wiki/porting/parity.md resolving broken links from cli.md and dev-log references. Parity page documents Java/Bedrock format differences between mcme and original Amulet Map Editor.

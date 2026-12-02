@@ -100,7 +100,7 @@ require("ipynb").setup({
     -- Each cell is formatted as an individual document
     -- with some formatters adding trailing blank lines.
     -- This option control how many blank lines to keep:
-    trailing_blank_lines = 1,  -- # trailing blank lines to keep per cell when formatted
+    trailing_blank_lines = 0,  -- # trailing blank lines to keep per cell when formatted
   },
   -- Shadow buffer location (use "workspace" if LSP needs project/module layout)
   shadow = {
