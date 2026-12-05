@@ -42,6 +42,21 @@ class AgentGateTests(unittest.TestCase):
             self.assertFalse(ok)
             ok, _ = agent.authorize_path("~/.netrc", "read", self.ws)
             self.assertFalse(ok)
+            ok, _ = agent.authorize_path("~/.env", "read", self.ws)
+            self.assertFalse(ok)
+            ws_env = self.ws / ".env"
+            ws_env.write_text("KEY=1\n", encoding="utf-8")
+            ok_ws_env, _ = agent.authorize_path(".env", "read", self.ws)
+            self.assertTrue(ok_ws_env)
+            ext_env = Path(self.tmp.name) / ".env"
+            ext_env.write_text("SECRET=1\n", encoding="utf-8")
+        with mock.patch("agent._confirm_action", return_value=True):
+            ok_ext_env, _ = agent.authorize_path(str(ext_env), "read", self.ws)
+            self.assertFalse(ok_ext_env)
+            ws_ssh = self.ws / ".ssh"
+            ws_ssh.mkdir()
+            ok_ws_ssh, _ = agent.authorize_path(".ssh/id_rsa", "read", self.ws)
+            self.assertFalse(ok_ws_ssh)
 
         self.assertEqual(agent.tool_grep_files("secret", ".", self.ws), "(no matches)")
         self.assertEqual(agent.tool_glob_files("*escape*", ".", self.ws), "(no matches)")
@@ -58,11 +73,22 @@ class AgentGateTests(unittest.TestCase):
 
         prompt_state = agent._new_access_state(self.ws)
         agent._prepare_user_message(f"inspect {outside}", self.ws, prompt_state)
+        self.assertEqual(prompt_state["active_root"], outside.parent.resolve())
         ok_outside, _ = agent.authorize_path(str(outside), "read", self.ws, prompt_state)
         self.assertTrue(ok_outside)
         with mock.patch("agent._confirm_action", return_value=False):
             ok_other, _ = agent.authorize_path(str(other_outside), "read", self.ws, prompt_state)
             self.assertFalse(ok_other)
+        with mock.patch("agent._confirm_action", return_value=True):
+            ok_rel_other, _ = agent.authorize_path("sibling.txt", "read", self.ws, prompt_state)
+            self.assertTrue(ok_rel_other)
+
+        build_dir = self.ws / "build" / "obj"
+        build_dir.mkdir(parents=True)
+        (build_dir / "finance.c.o").write_text("obj", encoding="utf-8")
+        (self.ws / "finance.c").write_text("int main(){return 0;}", encoding="utf-8")
+        self.assertEqual(agent.tool_glob_files("*finance*", ".", self.ws), "finance.c")
+        self.assertEqual(agent.tool_grep_files("obj", ".", self.ws), "(no matches)")
 
     def test_shell_gate_blocks_dangerous_commands(self) -> None:
         outside = Path(self.tmp.name) / "outside.txt"
@@ -118,12 +144,139 @@ class AgentGateTests(unittest.TestCase):
             "find . -exec bash -c 'sudo id' \\;",
             "xargs sudo id",
             "echo / | xargs rm -rf",
-            "rm -rf /home/playme/*",
+            f"rm -rf {Path.home()}/*",
             "rm -rf subdir/..",
+            "$'\\x73udo' id",
+            "cat $'\\x2fetc\\x2fshadow'",
+            "cd /etc && cat shadow",
+            "cd ~/.ssh && ls",
+            "echo 'sudo id' | bash",
+            "printf 'rm -rf /' | sh",
+            "bash <<< 'sudo id'",
+            "bash <(echo 'sudo id')",
+            "source <(echo 'sudo id')",
+            ". <(echo 'sudo id')",
+            "rm -rf \"$PWD\"",
+            "rm -rf \"$PWD/*\"",
+            "rm -rf /tmp",
+            "rm -rf /tmp/*",
+            "find -delete",
+            "echo $(echo $'\\'' ) ; sudo id",
         ]
         for cmd in bad_commands:
             ok, _ = agent.validate_shell_command(cmd, self.ws)
             self.assertFalse(ok, f"should block: {cmd}")
+
+        ws_env = self.ws / ".env"
+        ws_env.write_text("A=1\n", encoding="utf-8")
+        ok_ws_cmd, _ = agent.validate_shell_command("cat .env", self.ws)
+        self.assertTrue(ok_ws_cmd)
+
+    def test_context_retry_preserves_nothink_and_caps_compact_tokens(self) -> None:
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]},
+            {"role": "tool", "tool_call_id": "1", "content": "old line\n" + ("A" * 500)},
+        ]
+        seen_no_think: list[bool] = []
+
+        def fake_call(_url, _model, _messages, _max_tokens, _tools=None, **kwargs):
+            seen_no_think.append(bool(kwargs.get("no_think")))
+            if len(seen_no_think) == 1:
+                raise RuntimeError("HTTP 400: context_length_exceeded")
+            return (
+                {
+                    "usage": {"prompt_tokens": agent.CONTEXT_COMPACT_TOKENS + 50, "completion_tokens": 5},
+                    "choices": [{"message": {"role": "assistant", "content": "done"}}],
+                },
+                0.1,
+            )
+
+        with mock.patch("agent.call_model", side_effect=fake_call):
+            ok = agent.run_turn(
+                "http://127.0.0.1:8000/v1/chat/completions",
+                "m",
+                msgs,
+                self.ws,
+                {},
+                128,
+                agent.TOOLS,
+                ctx_limit=65536,
+                no_think=True,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(seen_no_think, [True, True])
+
+        msgs_compact = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "head\n" + ("B" * 400)},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c2"}]},
+            {"role": "tool", "tool_call_id": "c2", "content": "tail"},
+        ]
+        resp_over_cap = (
+            {
+                "usage": {"prompt_tokens": 5600, "completion_tokens": 5},
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "c3",
+                            "type": "function",
+                            "function": {"name": "list_dir", "arguments": "{\"path\": \".\"}"},
+                        }],
+                    }
+                }],
+            },
+            0.1,
+        )
+        resp_final = (
+            {
+                "usage": {"prompt_tokens": 1200, "completion_tokens": 5},
+                "choices": [{"message": {"role": "assistant", "content": "final"}}],
+            },
+            0.1,
+        )
+        with mock.patch.dict(os.environ, {"Q36_MAXT": "8192"}):
+            with mock.patch("agent.call_model", side_effect=[resp_over_cap, resp_final]):
+                ok_compact = agent.run_turn(
+                    "http://127.0.0.1:8000/v1/chat/completions",
+                    "m",
+                    msgs_compact,
+                    self.ws,
+                    {},
+                    2048,
+                    agent.TOOLS,
+                    ctx_limit=65536,
+                )
+        self.assertTrue(ok_compact)
+        self.assertTrue(msgs_compact[3]["content"].startswith("[compacted earlier tool result: head]"))
+
+        msgs_larger_ctx = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "head\n" + ("B" * 400)},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c2"}]},
+            {"role": "tool", "tool_call_id": "c2", "content": "tail"},
+        ]
+        with mock.patch.dict(os.environ, {"Q36_MAXT": "16384"}):
+            with mock.patch("agent.call_model", side_effect=[resp_over_cap, resp_final]):
+                ok_large = agent.run_turn(
+                    "http://127.0.0.1:8000/v1/chat/completions",
+                    "m",
+                    msgs_larger_ctx,
+                    self.ws,
+                    {},
+                    2048,
+                    agent.TOOLS,
+                    ctx_limit=65536,
+                )
+        self.assertTrue(ok_large)
+        self.assertIn("BBB", msgs_larger_ctx[3]["content"])
 
     def test_shell_requires_confirmation_and_runs_opencode_commands(self) -> None:
         ok, _ = agent.validate_shell_command("python3 -c 'print(123)' && echo $(pwd)", self.ws)
@@ -405,6 +558,33 @@ class AgentGateTests(unittest.TestCase):
         self.assertIn("BBB", budget_msgs[5]["content"])
         self.assertEqual(budget_msgs[7]["content"], "tiny grep match")
 
+        keep_prompt_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "KEEP_PROMPT " + ("U" * 800)},
+            {"role": "assistant", "content": "old reply " + ("A" * 800)},
+            {"role": "user", "content": "recent"},
+        ]
+        agent._compact_messages(
+            keep_prompt_msgs,
+            keep_recent_tools=0,
+            max_kept_chars=200,
+            target_chars=1250,
+        )
+        self.assertLess(len(keep_prompt_msgs[2]["content"]), 450)
+
+        active_prompt_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "CURRENT_TASK " + ("Q" * 800)},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "t1"}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "short"},
+        ]
+        agent._compact_messages(
+            active_prompt_msgs,
+            keep_recent_tools=0,
+            max_kept_chars=200,
+            target_chars=100,
+        )
+        self.assertIn("Q" * 800, active_prompt_msgs[1]["content"])
         retry_msgs = [
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "ask"},
@@ -423,6 +603,7 @@ class AgentGateTests(unittest.TestCase):
             ],
         ):
             agent.run_turn("http://127.0.0.1:8000/v1/chat/completions", "m", retry_msgs, self.ws, {}, 128)
+
         self.assertEqual(retry_msgs[-1]["content"], "done")
         self.assertTrue(retry_msgs[3]["content"].startswith("[compacted earlier tool result: old line]"))
 
@@ -432,10 +613,12 @@ class AgentGateTests(unittest.TestCase):
             {"role": "user", "content": "ask"},
         ]
         seen_tools: list[list[dict] | None] = []
+        seen_tool_choices: list[str] = []
         seen_last_roles: list[str] = []
 
-        def fake_call_model(_url, _model, messages, _max_tokens, tools=None):
+        def fake_call_model(_url, _model, messages, _max_tokens, tools=None, **kwargs):
             seen_tools.append(tools)
+            seen_tool_choices.append(kwargs.get("tool_choice", "auto"))
             seen_last_roles.append(messages[-1]["role"])
             if len(seen_tools) <= agent.MAX_TOOL_ROUNDS:
                 return (
@@ -469,11 +652,86 @@ class AgentGateTests(unittest.TestCase):
                 "m", msgs, self.ws, {}, 128, agent.TOOLS
             )
         self.assertEqual(len(seen_tools), agent.MAX_TOOL_ROUNDS + 1)
-        self.assertEqual(seen_tools[-1], [])
+        self.assertEqual(seen_tools[-1], agent.TOOLS)
+        self.assertEqual(seen_tool_choices[-1], "none")
         self.assertEqual(seen_last_roles[-1], "user")
         self.assertIn("Tool budget exhausted", msgs[-2]["content"])
         self.assertNotIn("<tool_call>", msgs[-2]["content"])
         self.assertEqual(msgs[-1]["content"], "final answer")
+
+        fallback_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+        ]
+        with mock.patch(
+            "agent.call_model",
+            side_effect=[
+                (
+                    {
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 4},
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [{
+                                    "id": "x1",
+                                    "type": "function",
+                                    "function": {"name": "list_dir", "arguments": '{"path":"."}'},
+                                }],
+                            }
+                        }],
+                    },
+                    0.1,
+                ),
+                RuntimeError("HTTP 400: unsupported tool_choice=none"),
+                (
+                    {
+                        "usage": {"prompt_tokens": 30, "completion_tokens": 3},
+                        "choices": [{"message": {"role": "assistant", "content": "done"}}],
+                    },
+                    0.1,
+                ),
+            ],
+        ):
+            ok_fb = agent.run_turn(
+                "http://127.0.0.1:8000/v1/chat/completions",
+                "m",
+                fallback_msgs,
+                self.ws,
+                {},
+                128,
+                agent.TOOLS,
+                max_rounds=1,
+            )
+        self.assertTrue(ok_fb)
+        self.assertEqual(fallback_msgs[-1]["content"], "done")
+        self.assertIn("0 tool rounds left", fallback_msgs[-3]["content"])
+
+        raw_tc_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+        ]
+        with mock.patch(
+            "agent.call_model",
+            return_value=(
+                {
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                    "choices": [{"message": {"role": "assistant", "content": "<tool_call>bad</tool_call>"}}],
+                },
+                0.1,
+            ),
+        ):
+            ok_raw = agent.run_turn(
+                "http://127.0.0.1:8000/v1/chat/completions",
+                "m",
+                raw_tc_msgs,
+                self.ws,
+                {},
+                64,
+                agent.TOOLS,
+            )
+        self.assertFalse(ok_raw)
+        self.assertEqual(len(raw_tc_msgs), 2)
 
         sse_lines = [
             b'data: {"choices":[{"delta":{"content":"kk<tool_"}}]}\n',
@@ -657,30 +915,84 @@ class AgentGateTests(unittest.TestCase):
             )
 
         access_state = agent._new_access_state(self.ws)
-        with mock.patch("agent.call_model", side_effect=fake_call_model):
-            rc = agent._run_todo_loop(
-                todo_file,
-                "http://127.0.0.1:8000/v1/chat/completions",
-                "m",
-                sys_prompt,
-                self.ws,
-                {},
-                128,
-                agent.TOOLS,
-                access_state,
-                self.ws,
-                agent.MAX_TOOL_ROUNDS,
-                False,
-            )
+        with mock.patch("sys.stdin.isatty", return_value=False):
+            with mock.patch("agent.call_model", side_effect=fake_call_model):
+                rc = agent._run_todo_loop(
+                    todo_file,
+                    "http://127.0.0.1:8000/v1/chat/completions",
+                    "m",
+                    sys_prompt,
+                    self.ws,
+                    {},
+                    128,
+                    agent.TOOLS,
+                    access_state,
+                    self.ws,
+                    agent.MAX_TOOL_ROUNDS,
+                    False,
+                    followup_out={},
+                )
         self.assertEqual(rc, 0)
         self.assertEqual(seen_msg_counts, [2, 2])
         self.assertEqual(seen_system_prompts[0], sys_prompt)
         self.assertEqual(seen_system_prompts[1], sys_prompt)
         self.assertIn("Task 1", seen_user_prompts[0])
+        self.assertIn("apply them directly", seen_user_prompts[0])
         self.assertIn("Task 2", seen_user_prompts[1])
         updated = todo_file.read_text(encoding="utf-8")
         self.assertIn("- [x] Task 1", updated)
         self.assertIn("- [x] Task 2", updated)
+
+        todo_file.write_text("- [ ] Inspect module\n", encoding="utf-8")
+        followup_auto: dict = {}
+        with mock.patch("sys.stdin.isatty", return_value=True):
+            with mock.patch("builtins.input", side_effect=["y", "n"]):
+                with mock.patch("agent._generate_todo_plan", return_value=(True, "- [ ] Apply edit\n  Update code")):
+                    with mock.patch("agent.call_model", side_effect=fake_call_model):
+                        rc_auto = agent._run_todo_loop(
+                            todo_file,
+                            "http://127.0.0.1:8000/v1/chat/completions",
+                            "m",
+                            sys_prompt,
+                            self.ws,
+                            {},
+                            128,
+                            agent.TOOLS,
+                            access_state,
+                            self.ws,
+                            agent.MAX_TOOL_ROUNDS,
+                            False,
+                            followup_out=followup_auto,
+                        )
+        self.assertEqual(rc_auto, 0)
+        self.assertEqual(followup_auto, {})
+        auto_text = todo_file.read_text(encoding="utf-8")
+        self.assertIn("- [x] Inspect module", auto_text)
+        self.assertIn("- [x] Apply edit", auto_text)
+
+        todo_file.write_text("- [ ] Inspect API\n", encoding="utf-8")
+        followup_inst: dict = {}
+        with mock.patch("sys.stdin.isatty", return_value=True):
+            with mock.patch("builtins.input", return_value="implement step 1 now"):
+                with mock.patch("agent.call_model", side_effect=fake_call_model):
+                    rc_inst = agent._run_todo_loop(
+                        todo_file,
+                        "http://127.0.0.1:8000/v1/chat/completions",
+                        "m",
+                        sys_prompt,
+                        self.ws,
+                        {},
+                        128,
+                        agent.TOOLS,
+                        access_state,
+                        self.ws,
+                        agent.MAX_TOOL_ROUNDS,
+                        False,
+                        followup_out=followup_inst,
+                    )
+        self.assertEqual(rc_inst, 0)
+        self.assertIn("implement step 1 now", followup_inst.get("initial_input", ""))
+        self.assertIn("[completed TODO:", followup_inst.get("initial_input", ""))
 
         todo_file.write_text("- [ ] Fail Task\n", encoding="utf-8")
         with mock.patch("agent.run_turn", return_value=False):
@@ -865,6 +1177,179 @@ class AgentGateTests(unittest.TestCase):
             )
         self.assertTrue(ok2)
         self.assertEqual(msgs2[-1]["content"], "ok")
+
+
+    def test_grep_streaming_trash_filter_and_fifo_write_block(self) -> None:
+        big_file = self.ws / "large_clean.log"
+        big_lines = ["line filler " + ("a" * 80) for _ in range(3600)]
+        big_lines.append("TARGET_KEYWORD_99 found cleanly here")
+        big_file.write_text("\n".join(big_lines) + "\n", encoding="utf-8")
+        self.assertGreater(big_file.stat().st_size, agent.MAX_WRITE_BYTES)
+        grep_big = agent.tool_grep_files("TARGET_KEYWORD_99", ".", self.ws)
+        self.assertIn("large_clean.log:3601: TARGET_KEYWORD_99 found cleanly here", grep_big)
+
+        minified = self.ws / "bundle.min.js"
+        minified.write_text("var x=1;" + ("a" * 1500) + "TARGET_TRASH_77" + ("b" * 1500) + "\n", encoding="utf-8")
+        grep_trash = agent.tool_grep_files("TARGET_TRASH_77", "bundle.min.js", self.ws)
+        self.assertIn("ignored minified/binary noise", grep_trash)
+        self.assertNotIn("TARGET_TRASH_77", grep_trash)
+
+        sub_dir = self.ws / "subdir"
+        sub_dir.mkdir()
+        self.assertTrue(agent.tool_write_file("subdir", "x", self.ws).startswith("blocked:"))
+        if hasattr(os, "mkfifo"):
+            fifo_path = self.ws / "pipe_in"
+            os.mkfifo(fifo_path)
+            self.assertTrue(agent.tool_write_file("pipe_in", "x", self.ws).startswith("blocked:"))
+
+    def test_sse_null_error_ttft_and_dir_file_prompt(self) -> None:
+        ext_dir = Path(self.tmp.name) / "proj"
+        ext_dir.mkdir()
+        ext_file = ext_dir / "main.py"
+        ext_file.write_text("print(1)\n", encoding="utf-8")
+
+        state = agent._new_access_state(self.ws)
+        prep = agent._prepare_user_message(f"check {ext_dir} and {ext_file}", self.ws, state)
+        self.assertIn("detected target directory", prep)
+        self.assertIn(ext_dir.resolve(), state["allowed_read_roots"])
+        self.assertEqual(state["active_root"], ext_dir.resolve())
+
+        sse_lines = [
+            b'data: {"error":null,"choices":[{"delta":{"content":"ok"}}]}\n',
+            b'data: {"choices":[{"delta":{"content":"!"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}\n',
+            b"data: [DONE]\n",
+        ]
+        fake_resp = mock.MagicMock()
+        fake_resp.headers = {"Content-Type": "text/event-stream"}
+        fake_resp.__iter__.return_value = iter(sse_lines)
+        fake_resp.__enter__.return_value = fake_resp
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp):
+            data, _ = agent.call_model("http://127.0.0.1:8000/v1/chat/completions", "m", [], 64)
+        self.assertEqual(data["choices"][0]["message"]["content"], "ok!")
+        self.assertIn("_ttft", data)
+        self.assertIn("_decode_sec", data)
+
+    def test_token_learner_loop_guard_and_create_plan(self) -> None:
+        stats_file = Path(self.tmp.name) / "stats.json"
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+        ]
+        big_body = "x " * 14000
+        (self.ws / "big.txt").write_text(big_body, encoding="utf-8")
+        resp_read_1 = (
+            {
+                "usage": {"prompt_tokens": 500, "completion_tokens": 10},
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "r1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"path":"big.txt","offset":1,"limit":200}'},
+                        }],
+                    }
+                }],
+            },
+            0.1,
+        )
+        resp_read_dup = (
+            {
+                "usage": {"prompt_tokens": 2500, "completion_tokens": 10},
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "r2",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"limit": 200, "offset": 1, "path": "big.txt"}'},
+                        }],
+                    }
+                }],
+            },
+            0.1,
+        )
+        resp_plan = (
+            {
+                "usage": {"prompt_tokens": 2600, "completion_tokens": 15},
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{
+                            "id": "p1",
+                            "type": "function",
+                            "function": {
+                                "name": "create_plan",
+                                "arguments": '{"goal":"Finish work","tasks":[{"title":"Part A","details":"Do A"},{"title":"Part B"}]}',
+                            },
+                        }],
+                    }
+                }],
+            },
+            0.1,
+        )
+        plan_out: dict = {}
+        with mock.patch("agent.call_model", side_effect=[resp_read_1, resp_read_dup, resp_plan]):
+            ok = agent.run_turn(
+                "http://127.0.0.1:8000/v1/chat/completions",
+                "m",
+                msgs,
+                self.ws,
+                {},
+                2048,
+                agent.TOOLS,
+                ctx_limit=16384,
+                stats_path=stats_file,
+                plan_out=plan_out,
+            )
+        self.assertTrue(ok)
+        self.assertIn("blocked: identical tool call repeated", msgs[5]["content"])
+        self.assertIn("todo_path", plan_out)
+        todo_text = plan_out["todo_path"].read_text(encoding="utf-8")
+        self.assertIn("- [ ] Part A", todo_text)
+        self.assertIn("- [ ] Part B", todo_text)
+        learned = agent._load_token_stats(stats_file)
+        self.assertGreaterEqual(learned["samples"], 1)
+
+        batch_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+        ]
+        resp_batch_plan = (
+            {
+                "usage": {"prompt_tokens": 300, "completion_tokens": 12},
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "bp1",
+                                "type": "function",
+                                "function": {
+                                    "name": "create_plan",
+                                    "arguments": '{"path":"batch.md","tasks":[{"title":"Step 1"}]}',
+                                },
+                            },
+                            {
+                                "id": "bp2",
+                                "type": "function",
+                                "function": {"name": "list_dir", "arguments": '{"path":"."}'},
+                            },
+                        ],
+                    }
+                }],
+            },
+            0.1,
+        )
+        with mock.patch("agent.call_model", side_effect=[resp_batch_plan]):
+            ok_batch = agent.run_turn("http://127.0.0.1:8000/v1/chat/completions", "m", batch_msgs, self.ws, {}, 512, agent.TOOLS)
+        self.assertTrue(ok_batch)
+        self.assertEqual([m.get("tool_call_id") for m in batch_msgs[3:]], ["bp1", "bp2"])
+        self.assertIn("skipped: deferred to TODO plan", batch_msgs[4]["content"])
 
 
 if __name__ == "__main__":

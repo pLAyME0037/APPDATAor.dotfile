@@ -34,6 +34,7 @@ lspci -k -d ::03xx
 lsblk -d -o NAME,ROTA,TRAN,SIZE,MODEL
 df -h
 free -h
+lscpu | grep -E "Core|Thread"
 command -v vulkaninfo >/dev/null && vulkaninfo --summary || echo "vulkaninfo not installed"
 nvidia-smi 2>/dev/null || echo "nvidia-smi unavailable"
 
@@ -467,13 +468,19 @@ time curl -s http://127.0.0.1:8000/v1/chat/completions \
   `qwen3.6-colibri` (`285` prompt tokens + `25` completion tokens in `124.46s`).
 - **Agent Implementation (`agent.py` + `test_agent.py`):**
   - Python stdlib only (`urllib.request`, `json`, `subprocess`, `shlex`), zero
-    external RAM overhead, `600s` HTTP timeout, `--no-think` / `--reasoning-effort`,
+    external RAM overhead, `1800s` HTTP timeout, `--no-think` / `--reasoning-effort`,
     and dynamic context compaction via `/v1/models`.
   - Security gates: `authorize_path` locks file tools inside `workspace/` (with
     explicit `[Y/n]` confirmation for external paths and symlink/sensitive-path
-    blocking across `read_file`/`glob_files`/`grep_files`); `validate_shell_command`
+    blocking across `read_file`/`glob_files`/`grep_files`; prompting for an
+    external file auto-switches `active_root` to its parent dir while still
+    confirming `[read] Allow access? [Y/n]` for sibling files, and `build/` is
+    ignored in directory walks); `validate_shell_command`
     enforces `60s` timeout, `12 KB` output cap, `[Y/n]` confirmation, and blocks
     destructive commands, `$'...'`/comment/wrapper bypasses, and `xargs` escapes.
+  - Use `-r <file>` (`--ref-file`, up to 16 KB) to pin a file as reference
+    context alongside a positional prompt, and `-f <file>` (`--prompt-file`) when
+    the file itself is the prompt.
 - **Live `SKILL.md` Benchmark (`qwen3.6-colibri`):**
   - Prompt 1 (`caveman` skill + `write_file` + `run_shell` for `hello.py`):
     - Round 1 (`load_skill`): `130.81s` (`prompt=606`, `out=27`, `0.21 tok/s`)
@@ -517,13 +524,13 @@ colibri_ask() {
     local log_file="/tmp/colibri-web.log"
     local unit="colibri-serve"
 
-    if [ "$1" = "--stop" ]; then
+    if [ "${1:-}" = "--stop" ]; then
         systemctl --user stop "${unit}" >/dev/null 2>&1 || true
         systemctl --user reset-failed "${unit}" >/dev/null 2>&1 || true
         printf 'stopped %s\n' "${unit}" >&2
         return 0
     fi
-    if [ "$1" = "--status" ]; then
+    if [ "${1:-}" = "--status" ]; then
         if systemctl --user status "${unit}" >/dev/null 2>&1; then
             systemctl --user status "${unit}" --no-pager || true
         else
@@ -540,8 +547,20 @@ colibri_ask() {
     fi
 
     local started_unit=0
+    local running_ctx=""
 
-    if ! curl -sf "${base_url}/v1/models" >/dev/null 2>&1; then
+    if curl -sf "${base_url}/v1/models" >/dev/null 2>&1; then
+        if systemctl --user is-active --quiet "${unit}"; then
+            local main_pid
+            main_pid="$(systemctl --user show -p MainPID --value "${unit}" 2>/dev/null || true)"
+            if [ -n "${main_pid}" ] && [ "${main_pid}" != "0" ] && [ -r "/proc/${main_pid}/environ" ]; then
+                running_ctx="$(tr '\0' '\n' < "/proc/${main_pid}/environ" | awk -F= '$1=="Q36_MAXT"{print $2; exit}')"
+                if [ -n "${Q36_MAXT:-}" ] && [ -n "${running_ctx}" ] && [ "${Q36_MAXT}" != "${running_ctx}" ]; then
+                    printf '[warning] %s running with Q36_MAXT=%s (current Q36_MAXT=%s); run colibri_ask --stop to apply\n' "${unit}" "${running_ctx}" "${Q36_MAXT}" >&2
+                fi
+            fi
+        fi
+    else
         local port_bound=0
         if ss -tln | awk -v addr="${host}:${port}" 'NR > 1 && $4 == addr { found = 1 } END { exit !found }'; then
             port_bound=1
@@ -553,26 +572,34 @@ colibri_ask() {
         fi
         if [ "${port_bound}" -eq 0 ]; then
             systemctl --user reset-failed "${unit}" >/dev/null 2>&1 || true
+            local target_cap="${COLI_CAP:-32}"
+            local target_ctx="${Q36_MAXT:-16384}"
+            local target_slots="${COLI_KV_SLOTS:-1}"
+            running_ctx="${target_ctx}"
             if ! systemd-run --user \
                 --unit="${unit}" \
                 --working-directory="${repo_dir}" \
                 -p OOMScoreAdjust=500 \
-                -p Nice=10 \
-                -p IOSchedulingClass=best-effort \
-                -p IOSchedulingPriority=6 \
-                -p MemoryHigh=11G \
+                -p MemoryHigh="${COLI_MEMORY_HIGH:-10.5G}" \
                 -p "StandardOutput=file:${log_file}" \
                 -p "StandardError=file:${log_file}" \
+                -E COLI_NO_OMP_TUNE=1 \
+                -E OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}" \
                 -E COLI_VULKAN=1 \
                 -E COLI_VK_TIER_HOST=0 \
-                -E COLI_VK_TIER_RESERVE_GB="${COLI_VK_TIER_RESERVE_GB:-1.35}" \
-                -E COLI_PREFIX_STORE_MB=512 \
+                -E COLI_VK_TIER_RESERVE_GB="${COLI_VK_TIER_RESERVE_GB:-0.90}" \
+                -E COLI_VK_CHAIN_ROWS="${COLI_VK_CHAIN_ROWS:-256}" \
+                -E COLI_PREFIX_STORE_MB="${COLI_PREFIX_STORE_MB:-256}" \
+                -E CAP_RAISE="${CAP_RAISE:-0}" \
+                -E Q36_KV="${Q36_KV:-f16}" \
+                -E Q36_MAXT="${target_ctx}" \
                 "${coli_bin}" serve \
                     --model "${model_dir}" \
                     --host "${host}" \
                     --port "${port}" \
-                    --cap 48 \
-                    --ctx 8192 >/dev/null; then
+                    --kv-slots "${target_slots}" \
+                    --cap "${target_cap}" \
+                    --ctx "${target_ctx}" >/dev/null; then
                 printf 'failed to start %s\n' "${unit}" >&2
                 return 1
             fi
@@ -597,16 +624,22 @@ colibri_ask() {
     local -a agent_args=()
     local -a positional=()
     local use_default_skill=1
+    local explicit_skill=0
+    local has_no_tools=0
+    local use_no_think=1
+    local is_plan=0
     local has_explicit_input=0
 
     while [ "$#" -gt 0 ]; do
         case "$1" in
         --no-skill)
             use_default_skill=0
+            explicit_skill=1
             shift
             ;;
         --skill)
             use_default_skill=0
+            explicit_skill=1
             if [ "$#" -lt 2 ]; then
                 printf 'missing value for %s\n' "$1" >&2
                 return 1
@@ -614,7 +647,30 @@ colibri_ask() {
             agent_args+=("$1" "$2")
             shift 2
             ;;
-        --url|--model|--workspace|--skills|--max-tokens|--max-rounds|--reasoning-effort|-r|--ref-file)
+        --no-tools)
+            has_no_tools=1
+            agent_args+=("$1")
+            shift
+            ;;
+        --think)
+            use_no_think=0
+            shift
+            ;;
+        --no-think)
+            use_no_think=0
+            agent_args+=("$1")
+            shift
+            ;;
+        --reasoning-effort)
+            if [ "$#" -lt 2 ]; then
+                printf 'missing value for %s\n' "$1" >&2
+                return 1
+            fi
+            use_no_think=0
+            agent_args+=("$1" "$2")
+            shift 2
+            ;;
+        --url|--model|--workspace|--skills|--max-tokens|--max-rounds|-r|--ref-file)
             if [ "$#" -lt 2 ]; then
                 printf 'missing value for %s\n' "$1" >&2
                 return 1
@@ -632,10 +688,11 @@ colibri_ask() {
             shift 2
             ;;
         --plan|-p)
+            is_plan=1
             agent_args+=("--plan")
             shift
             ;;
-        --step|--no-think|--no-tools|-h|--help)
+        --step|-h|--help)
             agent_args+=("$1")
             shift
             ;;
@@ -657,6 +714,18 @@ colibri_ask() {
         esac
     done
 
+    if [ "${has_no_tools}" -eq 1 ] && [ "${explicit_skill}" -eq 0 ]; then
+        use_default_skill=0
+    fi
+
+    if [ "${use_no_think}" -eq 1 ]; then
+        if [ "${is_plan}" -eq 1 ]; then
+            agent_args=("--reasoning-effort" "low" "${agent_args[@]}")
+        else
+            agent_args=("--no-think" "${agent_args[@]}")
+        fi
+    fi
+
     if [ "${use_default_skill}" -eq 1 ]; then
         agent_args=("--skill" "caveman" "${agent_args[@]}")
     fi
@@ -671,7 +740,8 @@ colibri_ask() {
         agent_args+=("--prompt" "${joined_prompt}")
     fi
 
-    python3 "${agent_py}" "${agent_args[@]}"
+    local agent_ctx="${Q36_MAXT:-${running_ctx:-16384}}"
+    Q36_MAXT="${agent_ctx}" python3 "${agent_py}" "${agent_args[@]}"
 }
 ```
 
@@ -682,8 +752,11 @@ cd /mnt/disk2/github/APPDATAor.dotfile/colibri-agent
 python3 -m unittest -v test_agent.py
 ```
 
-Restart running `colibri-serve` unit so new VRAM reserve (`1.25` GiB) and `MemoryHigh=11G` apply:
+Restart running `colibri-serve` unit so `COLI_NO_OMP_TUNE=1`, `MemoryHigh=10.5G`,
+VRAM reserve (`0.90` GiB), `--cap 32`, and `--ctx 16384` apply:
 
 ```sh
 colibri_ask --stop && colibri_ask --status
 ```
+
+

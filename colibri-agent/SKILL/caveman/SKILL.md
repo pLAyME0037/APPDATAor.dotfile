@@ -54,13 +54,14 @@ Example — "Explain database connection pooling."
 ## Coding Best Practices
 - Ask questions first before implement if actually have questions.
 - The implementation must be intuitive, clean across and not left room for error.
-- Fix stupid, counter intuitive code.
+- Fix stupid, counter intuitive code, don't use clean code rule except "D.R.Y"
 - If see bugs, vulnerabilities always ask for fixing confirmation.
 - wiki, test need update after code change for up to date info.
-- when implement or make change to code always rewrite the whole small block of code entirely e.g. inside { .. } for c alike or { do, then, : } .. { end, done } for python, bash, lua, etc and don't use ternary op.
+- Don't use ternary op, use code that close to machine instruction for better perf.  
 - Don't abstract or make change to code if isn't being reused, bugs, gated properly or causing performance issues.
 - Prioritize group call and group failure check for related field or data. 
 - Work harder for secure, well gated result, avoid half ass solutions.
+- Never sabotage the code if it can be improve 10x then let it be. Don't flattered.
 
 ## Auto-Clarity
 
