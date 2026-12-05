@@ -100,6 +100,21 @@ IGNORED_SEARCH_DIRS = {
     ".mypy_cache", ".pytest_cache", "build",
 }
 
+BARE_SPECIAL_FILENAMES = {
+    "Makefile", "GNUmakefile", "CMakeLists.txt", "Dockerfile",
+    "Justfile", "Rakefile", "Vagrantfile", "Jenkinsfile",
+}
+
+PLAN_TOOL_NAMES = {
+    "list_dir",
+    "read_file",
+    "glob_files",
+    "grep_files",
+    "web_search",
+    "web_fetch",
+    "create_plan",
+}
+
 SENSITIVE_PATH_NAMES = {
     ".ssh", ".gnupg", ".aws", ".kube", ".docker",
     ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".env",
@@ -439,13 +454,105 @@ def _confirm_action(prompt_text: str) -> bool:
     return answer in ("", "y", "yes")
 
 
-def extract_prompt_roots(
+def _is_bare_file_search_candidate(cleaned: str) -> bool:
+    if not cleaned or len(cleaned) < 2 or len(cleaned) > 200:
+        return False
+    if "://" in cleaned or cleaned.startswith("-"):
+        return False
+    if cleaned in (".", ".."):
+        return False
+    if any(ch.isspace() for ch in cleaned):
+        return False
+    if "*" in cleaned or "?" in cleaned or "[" in cleaned:
+        return False
+    base_name = Path(cleaned).name
+    if "/" in cleaned:
+        return True
+    if base_name in BARE_SPECIAL_FILENAMES:
+        return True
+    if re.search(r"\.[A-Za-z0-9_]{1,12}$", base_name):
+        return True
+    return False
+
+
+def _search_files_in_root(
+    root: Path,
+    rel_query: str,
+    workspace: Path,
+    max_hits: int = 5,
+) -> list[Path]:
+    ws_real = workspace.resolve()
+    root_real = root.resolve()
+    global_sensitive = SENSITIVE_PATH_NAMES - {".env"}
+    norm_query = rel_query.strip("/")
+    if not norm_query:
+        return []
+    has_slash = "/" in norm_query
+    hits: list[Path] = []
+    visited = 0
+
+    for cur_dir, dirnames, filenames in os.walk(root_real, followlinks=False):
+        cur_path = Path(cur_dir)
+        in_ws = _is_within(cur_path.resolve(strict=False), ws_real)
+        kept_dirs: list[str] = []
+        for dname in sorted(dirnames):
+            if dname in IGNORED_SEARCH_DIRS or dname in global_sensitive:
+                continue
+            if not in_ws and (dname == ".env" or dname.startswith(".env.")):
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+
+        for fname in sorted(filenames):
+            visited = visited + 1
+            if visited > 10000:
+                return hits
+            fpath = cur_path / fname
+            if fpath.is_symlink():
+                try:
+                    resolved = fpath.resolve(strict=True)
+                except OSError:
+                    continue
+                if not _is_within(resolved, root_real):
+                    continue
+            else:
+                resolved = fpath.resolve(strict=False)
+            if not resolved.is_file():
+                continue
+            blocked, _ = _is_sensitive_path(resolved, "read", ws_real)
+            if blocked:
+                continue
+            skip_sys = False
+            for prefix in SYSTEM_WRITE_PREFIXES:
+                if _is_within(resolved, Path(prefix)):
+                    skip_sys = True
+                    break
+            if skip_sys:
+                continue
+            rel_posix = fpath.relative_to(root_real).as_posix()
+            if has_slash:
+                matched = rel_posix == norm_query or rel_posix.endswith("/" + norm_query)
+            else:
+                matched = fname == norm_query
+            if matched and resolved not in hits:
+                hits.append(resolved)
+                if len(hits) >= max_hits:
+                    return hits
+    return hits
+
+
+def _scan_prompt_paths(
     prompt: str,
     workspace: Path,
     base_dir: Path | None = None,
-) -> list[Path]:
+) -> dict[str, list[Path]]:
+    empty_result: dict[str, list[Path]] = {
+        "roots": [],
+        "explicit_dirs": [],
+        "files": [],
+    }
     if not isinstance(prompt, str) or not prompt.strip():
-        return []
+        return empty_result
     ws_real = workspace.resolve()
     home_real = Path.home().resolve()
     if base_dir is not None:
@@ -461,50 +568,114 @@ def extract_prompt_roots(
     candidates.extend(prompt.split())
 
     roots: list[Path] = []
+
+    explicit_dirs: list[Path] = []
+    files: list[Path] = []
+    bare_file_misses: list[str] = []
+
+    def _is_safe_target(resolved: Path, for_dir: bool) -> bool:
+        if for_dir and (resolved == Path("/") or resolved == home_real):
+            return False
+        blocked, _ = _is_sensitive_path(resolved, "read", ws_real)
+        if blocked:
+            return False
+        for prefix in SYSTEM_WRITE_PREFIXES:
+            if _is_within(resolved, Path(prefix)):
+                return False
+        return True
+
     for raw_tok in candidates:
         cleaned = raw_tok.strip("\"'`()[]{}<>,;:?!")
         if cleaned.endswith(".") and cleaned not in (".", ".."):
             cleaned = cleaned.rstrip(".")
-        if not cleaned:
+        if not cleaned or "://" in cleaned or cleaned in (".", ".."):
             continue
-        if not (
+        is_prefixed = (
             cleaned.startswith("~/")
             or cleaned.startswith("/")
             or cleaned.startswith("./")
             or cleaned.startswith("../")
-        ):
+        )
+        if is_prefixed:
+            if cleaned.startswith("~/"):
+                candidate = Path(cleaned).expanduser()
+            elif cleaned.startswith("/"):
+                candidate = Path(cleaned)
+            else:
+                candidate = rel_base / cleaned
+            try:
+                resolved = candidate.resolve(strict=True)
+            except OSError:
+                continue
+            if resolved.is_file():
+                if _is_safe_target(resolved, False):
+                    if resolved not in files:
+                        files.append(resolved)
+                    parent_dir = resolved.parent
+                    if (
+                        parent_dir.is_dir()
+                        and not (parent_dir == ws_real and rel_base == ws_real)
+                        and _is_safe_target(parent_dir, True)
+                        and parent_dir not in roots
+                    ):
+                        roots.append(parent_dir)
+            elif resolved.is_dir():
+                if not (resolved == ws_real and rel_base == ws_real) and _is_safe_target(resolved, True):
+                    if resolved not in roots:
+                        roots.append(resolved)
+                    if resolved not in explicit_dirs:
+                        explicit_dirs.append(resolved)
             continue
-        if cleaned.startswith("~/"):
-            candidate = Path(cleaned).expanduser()
-        elif cleaned.startswith("/"):
-            candidate = Path(cleaned)
-        else:
-            candidate = rel_base / cleaned
+
+        if cleaned.startswith("-"):
+            continue
+        has_trailing_slash = cleaned.endswith("/")
+        bare_clean = cleaned.rstrip("/")
+        if not bare_clean or bare_clean in (".", ".."):
+            continue
         try:
-            resolved = candidate.resolve(strict=True)
+            direct = (rel_base / bare_clean).resolve(strict=True)
         except OSError:
-            continue
-        if resolved.is_file():
-            resolved = resolved.parent
-        if not resolved.is_dir():
-            continue
-        if resolved == Path("/") or resolved == home_real:
-            continue
-        if resolved == ws_real and rel_base == ws_real:
-            continue
-        blocked, _ = _is_sensitive_path(resolved, "read", ws_real)
-        if blocked:
-            continue
-        skip_sys = False
-        for prefix in SYSTEM_WRITE_PREFIXES:
-            if _is_within(resolved, Path(prefix)):
-                skip_sys = True
-                break
-        if skip_sys:
-            continue
-        if resolved not in roots:
-            roots.append(resolved)
-    return roots
+            direct = None
+
+        if direct is not None and (_is_within(direct, rel_base) or _is_within(direct, ws_real)):
+            if direct.is_file() and not has_trailing_slash:
+                if _is_safe_target(direct, False) and direct not in files:
+                    files.append(direct)
+                continue
+            if direct.is_dir() and (has_trailing_slash or "/" in bare_clean):
+                if direct.name not in IGNORED_SEARCH_DIRS and _is_safe_target(direct, True):
+                    if direct not in roots:
+                        roots.append(direct)
+                    if direct not in explicit_dirs:
+                        explicit_dirs.append(direct)
+                continue
+
+        if not has_trailing_slash and _is_bare_file_search_candidate(bare_clean):
+            if bare_clean not in bare_file_misses:
+                bare_file_misses.append(bare_clean)
+
+    for missing_rel in bare_file_misses:
+        found = _search_files_in_root(rel_base, missing_rel, ws_real)
+        if not found and rel_base != ws_real:
+            found = _search_files_in_root(ws_real, missing_rel, ws_real)
+        for fpath in found:
+            if fpath not in files:
+                files.append(fpath)
+
+    return {
+        "roots": roots,
+        "explicit_dirs": explicit_dirs,
+        "files": files,
+    }
+
+
+def extract_prompt_roots(
+    prompt: str,
+    workspace: Path,
+    base_dir: Path | None = None,
+) -> list[Path]:
+    return _scan_prompt_paths(prompt, workspace, base_dir)["roots"]
 
 
 def _extract_prompt_files(
@@ -512,60 +683,7 @@ def _extract_prompt_files(
     workspace: Path,
     base_dir: Path | None = None,
 ) -> list[Path]:
-    if not isinstance(prompt, str) or not prompt.strip():
-        return []
-    ws_real = workspace.resolve()
-    if base_dir is not None:
-        rel_base = base_dir.resolve()
-    else:
-        rel_base = ws_real
-
-    candidates: list[str] = []
-    for quoted in re.findall(r'"([^"\n]+)"|\'([^\'\n]+)\'', prompt):
-        for part in quoted:
-            if part:
-                candidates.append(part)
-    candidates.extend(prompt.split())
-
-    files: list[Path] = []
-    for raw_tok in candidates:
-        cleaned = raw_tok.strip("\"'`()[]{}<>,;:?!")
-        if cleaned.endswith(".") and cleaned not in (".", ".."):
-            cleaned = cleaned.rstrip(".")
-        if not cleaned:
-            continue
-        if not (
-            cleaned.startswith("~/")
-            or cleaned.startswith("/")
-            or cleaned.startswith("./")
-            or cleaned.startswith("../")
-        ):
-            continue
-        if cleaned.startswith("~/"):
-            candidate = Path(cleaned).expanduser()
-        elif cleaned.startswith("/"):
-            candidate = Path(cleaned)
-        else:
-            candidate = rel_base / cleaned
-        try:
-            resolved = candidate.resolve(strict=True)
-        except OSError:
-            continue
-        if not resolved.is_file():
-            continue
-        blocked, _ = _is_sensitive_path(resolved, "read", ws_real)
-        if blocked:
-            continue
-        skip_sys = False
-        for prefix in SYSTEM_WRITE_PREFIXES:
-            if _is_within(resolved, Path(prefix)):
-                skip_sys = True
-                break
-        if skip_sys:
-            continue
-        if resolved not in files:
-            files.append(resolved)
-    return files
+    return _scan_prompt_paths(prompt, workspace, base_dir)["files"]
 
 
 def _new_access_state(workspace: Path, noticed_roots: list[Path] | None = None) -> dict:
@@ -2002,6 +2120,8 @@ def tool_create_plan(
     args: dict,
     workspace: Path,
     access_state: dict | None = None,
+    default_path: Path | None = None,
+    preauthorized_path: Path | None = None,
 ) -> tuple[bool, Path | str]:
     tasks = args.get("tasks")
     if not isinstance(tasks, list) or not tasks:
@@ -2032,21 +2152,46 @@ def tool_create_plan(
 
     raw_path = args.get("path", "")
     if not isinstance(raw_path, str) or not raw_path.strip():
-        if access_state is not None:
+        if default_path is not None:
+            raw_path = str(default_path)
+        elif access_state is not None:
             base_root = access_state["active_root"]
+            raw_path = str(base_root / ".todo.md")
         else:
             base_root = workspace.resolve()
-        raw_path = str(base_root / ".todo.md")
+            raw_path = str(base_root / ".todo.md")
 
-    ok, result = authorize_path(raw_path, "write", workspace, access_state)
-    if not ok:
-        return False, str(result)
-    target = result
-    assert isinstance(target, Path)
-    if _is_special_or_dir(target):
+    is_preauthorized = False
+    if preauthorized_path is not None:
+        try:
+            cand_pre = Path(raw_path.strip()).expanduser()
+            if not cand_pre.is_absolute():
+                if access_state is not None:
+                    cand_pre = access_state["active_root"] / cand_pre
+                else:
+                    cand_pre = workspace.resolve() / cand_pre
+            resolved_pre = cand_pre.resolve(strict=False)
+            if resolved_pre == preauthorized_path.resolve(strict=False):
+                sens_pre, sens_pre_err = _is_sensitive_path(resolved_pre, "write", workspace.resolve())
+                if sens_pre:
+                    return False, sens_pre_err
+                target = resolved_pre
+                is_preauthorized = True
+        except OSError:
+            is_preauthorized = False
+
+    if not is_preauthorized:
+        ok, result = authorize_path(raw_path, "write", workspace, access_state)
+        if not ok:
+            return False, str(result)
+        target = result
+        assert isinstance(target, Path)
+        if _is_special_or_dir(target):
+            return False, f"blocked: target is a directory or special file: {raw_path}"
+        if target.exists() and not _confirm_action(f"[plan] Overwrite existing {target}? [Y/n]: "):
+            return False, "blocked: user declined overwriting existing TODO plan"
+    elif _is_special_or_dir(target):
         return False, f"blocked: target is a directory or special file: {raw_path}"
-    if target.exists() and not _confirm_action(f"[plan] Overwrite existing {target}? [Y/n]: "):
-        return False, "blocked: user declined overwriting existing TODO plan"
 
     plan_body = "\n".join(parsed_lines) + "\n"
     encoded = plan_body.encode("utf-8")
@@ -2254,13 +2399,16 @@ def call_model(
                 elapsed = time.monotonic() - t0
                 data = json.loads(raw)
                 data["_streamed"] = False
+                non_stream_finish = ""
                 choices = data.get("choices") or []
                 if choices and isinstance(choices[0], dict):
+                    non_stream_finish = choices[0].get("finish_reason", "") or ""
                     msg = choices[0].get("message") or {}
                     rc = msg.get("reasoning_content")
                     if isinstance(rc, str):
                         reasoning_chars = len(rc)
                 data["_reasoning_chars"] = reasoning_chars
+                data["_finish_reason"] = non_stream_finish
                 data["_ttft"] = elapsed
                 data["_decode_sec"] = 0.0
                 return data, elapsed
@@ -2357,6 +2505,10 @@ def call_model(
                         continue
                     if t_first_token == 0.0:
                         t_first_token = time.monotonic()
+                    if thinking_started:
+                        sys.stderr.write(f" {time.monotonic() - thinking_t0:.1f}s\n")
+                        sys.stderr.flush()
+                        thinking_started = False
                     idx = tc.get("index", 0)
                     if idx not in tool_calls_map:
                         tool_calls_map[idx] = {
@@ -2421,6 +2573,7 @@ def call_model(
         "choices": [choice_dict],
         "_streamed": streamed_text,
         "_reasoning_chars": reasoning_chars,
+        "_finish_reason": final_finish_reason,
         "_ttft": ttft,
         "_decode_sec": decode_sec,
     }, elapsed
@@ -3648,6 +3801,8 @@ def run_turn(
     reasoning_effort: str = "",
     stats_path: Path | None = None,
     plan_out: dict | None = None,
+    plan_default_path: Path | None = None,
+    plan_preauthorized_path: Path | None = None,
 ) -> bool:
     turn_start_len = len(messages)
     last_prompt_tokens = 0
@@ -3711,8 +3866,8 @@ def run_turn(
             })
         cpt = token_stats["chars_per_token"]
         if effective_ctx > 0:
-            high_char_limit = max(MAX_CONTEXT_CHARS, int(compact_token_limit * cpt * 0.92))
-            low_char_target = max(COMPACT_TARGET_CHARS, int(compact_token_limit * cpt * 0.65))
+            high_char_limit = max(2048, int(compact_token_limit * cpt * 0.92))
+            low_char_target = max(1024, int(compact_token_limit * cpt * 0.65))
         else:
             high_char_limit = MAX_CONTEXT_CHARS
             low_char_target = COMPACT_TARGET_CHARS
@@ -3886,6 +4041,13 @@ def run_turn(
                 )
                 _cleanup_dangling_tail()
                 return False
+            if finish_reason == "length" and not content.strip():
+                print(
+                    f"stopped: model exhausted max_tokens before producing output on round {round_idx}",
+                    file=sys.stderr,
+                )
+                _cleanup_dangling_tail()
+                return False
             messages.append(message)
             if not data.get("_streamed"):
                 print(content)
@@ -3922,7 +4084,13 @@ def run_turn(
                     result = f"error: invalid JSON tool arguments: {exc}"
                     plan_args = None
                 if isinstance(plan_args, dict):
-                    p_ok, p_path_or_err = tool_create_plan(plan_args, workspace, access_state)
+                    p_ok, p_path_or_err = tool_create_plan(
+                        plan_args,
+                        workspace,
+                        access_state,
+                        default_path=plan_default_path,
+                        preauthorized_path=plan_preauthorized_path,
+                    )
                     if p_ok:
                         assert isinstance(p_path_or_err, Path)
                         handoff_plan_path = p_path_or_err
@@ -3932,8 +4100,6 @@ def run_turn(
                 elif plan_args is not None:
                     result = "error: tool arguments must be JSON object"
             else:
-                if fn_name in ("write_file", "edit_file", "run_shell"):
-                    seen_tool_calls.clear()
                 try:
                     parsed_sig = json.loads(fn_args)
                     norm_args = json.dumps(parsed_sig, sort_keys=True, separators=(",", ":"))
@@ -3949,6 +4115,12 @@ def run_turn(
                     )
                 else:
                     result = execute_tool(fn_name, fn_args, workspace, catalog, access_state)
+                    if (
+                        (fn_name in ("write_file", "edit_file") and result.startswith("ok:"))
+                        or (fn_name == "run_shell" and result.startswith("exit_code=0"))
+                    ):
+                        seen_tool_calls.clear()
+
                     if call is tool_calls[-1]:
                         rounds_left_cap = max(0, max_rounds - round_idx)
                         if effective_ctx > 0 and last_prompt_tokens > 0:
@@ -4148,9 +4320,9 @@ def _read_multiline_paste(input_fn=input) -> tuple[bool, str]:
 
 def _prepare_user_message(raw_prompt: str, workspace: Path, access_state: dict) -> str:
     rel_base = access_state.get("active_root", workspace)
-    noticed_files = _extract_prompt_files(raw_prompt, workspace, rel_base)
-    raw_roots = extract_prompt_roots(raw_prompt, workspace, rel_base)
-    file_parents = {fpath.parent for fpath in noticed_files}
+    scanned = _scan_prompt_paths(raw_prompt, workspace, rel_base)
+    noticed_files = scanned["files"]
+    explicit_dirs = scanned["explicit_dirs"]
 
     allowed_files = access_state.get("allowed_read_files")
     if allowed_files is None:
@@ -4161,41 +4333,9 @@ def _prepare_user_message(raw_prompt: str, workspace: Path, access_state: dict) 
 
     ws_real = access_state["workspace"]
     home_real = Path.home().resolve()
-    raw_tokens: list[str] = []
-    for quoted in re.findall(r'"([^"\n]+)"|\'([^\'\n]+)\'', raw_prompt):
-        for part in quoted:
-            if part:
-                raw_tokens.append(part)
-    raw_tokens.extend(raw_prompt.split())
-
-    explicit_dirs: list[Path] = []
-    for candidate_root in raw_roots:
-        is_explicit_dir = candidate_root not in file_parents
-        if not is_explicit_dir:
-            for raw_tok in raw_tokens:
-                cleaned = raw_tok.strip("\"'`()[]{}<>,;:?!")
-                if cleaned.endswith(".") and cleaned not in (".", ".."):
-                    cleaned = cleaned.rstrip(".")
-                if not cleaned:
-                    continue
-                if cleaned.startswith("~/"):
-                    cand = Path(cleaned).expanduser()
-                elif cleaned.startswith("/"):
-                    cand = Path(cleaned)
-                elif cleaned.startswith(("./", "../")):
-                    cand = rel_base.resolve() / cleaned
-                else:
-                    continue
-                try:
-                    cand_resolved = cand.resolve(strict=True)
-                    if cand_resolved == candidate_root and cand_resolved.is_dir():
-                        is_explicit_dir = True
-                        break
-                except OSError:
-                    continue
-        if is_explicit_dir and candidate_root != Path("/") and candidate_root != home_real:
+    for candidate_root in explicit_dirs:
+        if candidate_root != Path("/") and candidate_root != home_real:
             access_state["allowed_read_roots"].add(candidate_root)
-            explicit_dirs.append(candidate_root)
 
     if not explicit_dirs and not noticed_files:
         return raw_prompt
@@ -4203,25 +4343,34 @@ def _prepare_user_message(raw_prompt: str, workspace: Path, access_state: dict) 
     if len(explicit_dirs) == 1:
         access_state["active_root"] = explicit_dirs[0]
     elif noticed_files:
-        parent_dir = noticed_files[0].parent
-        if (
-            parent_dir != Path("/")
-            and parent_dir != home_real
-            and parent_dir not in (Path("/home"), Path("/opt"), Path("/var"), Path("/tmp"))
-        ):
-            sens_parent, _ = _is_sensitive_path(parent_dir, "read", ws_real)
-            if not sens_parent:
-                in_sys = False
-                for prefix in SYSTEM_WRITE_PREFIXES:
-                    if _is_within(parent_dir, Path(prefix)):
-                        in_sys = True
-                        break
-                if not in_sys:
-                    access_state["active_root"] = parent_dir
+        cur_root = access_state.get("active_root", ws_real).resolve()
+        if not _is_within(noticed_files[0], cur_root):
+            parent_dir = noticed_files[0].parent
+            if (
+                parent_dir != Path("/")
+                and parent_dir != home_real
+                and parent_dir not in (Path("/home"), Path("/opt"), Path("/var"), Path("/tmp"))
+            ):
+                sens_parent, _ = _is_sensitive_path(parent_dir, "read", ws_real)
+                if not sens_parent:
+                    in_sys = False
+                    for prefix in SYSTEM_WRITE_PREFIXES:
+                        if _is_within(parent_dir, Path(prefix)):
+                            in_sys = True
+                            break
+                    if not in_sys:
+                        access_state["active_root"] = parent_dir
 
     if explicit_dirs:
         root_list = ", ".join(str(p) for p in explicit_dirs)
         print(f"active_root={access_state['active_root']}", file=sys.stderr)
+        if noticed_files:
+            file_list = ", ".join(str(p) for p in noticed_files)
+            return (
+                f"{raw_prompt}\n\n"
+                f"[detected target directory from prompt: {root_list}]\n"
+                f"[detected target file from prompt: {file_list}]"
+            )
         return f"{raw_prompt}\n\n[detected target directory from prompt: {root_list}]"
     file_list = ", ".join(str(p) for p in noticed_files)
     if access_state["active_root"] != ws_real:
@@ -4231,7 +4380,14 @@ def _prepare_user_message(raw_prompt: str, workspace: Path, access_state: dict) 
 
 def _seed_reference_roots(ref_text: str, workspace: Path, access_state: dict) -> Path:
     if ref_text:
-        roots = extract_prompt_roots(ref_text, workspace)
+        scanned = _scan_prompt_paths(ref_text, workspace)
+        roots = scanned["roots"]
+        allowed_files = access_state.get("allowed_read_files")
+        if allowed_files is None:
+            allowed_files = set()
+            access_state["allowed_read_files"] = allowed_files
+        for fpath in scanned["files"]:
+            allowed_files.add(fpath)
         for root in roots:
             access_state["allowed_read_roots"].add(root)
         if len(roots) == 1:
@@ -4423,43 +4579,296 @@ def _generate_todo_plan(
         },
         {"role": "user", "content": user_content},
     ]
-    print("[plan] generating structured TODO plan...", file=sys.stderr)
-    try:
+
+    def _invoke_plan_call(use_no_think: bool, use_effort: str) -> tuple[dict, float]:
         plan_kwargs: dict = {}
-        if no_think:
+        if use_no_think:
             plan_kwargs["no_think"] = True
-        if reasoning_effort:
-            plan_kwargs["reasoning_effort"] = reasoning_effort
-        data, _ = call_model(url, model, plan_messages, max_tokens, tools=[], **plan_kwargs)
+        elif use_effort:
+            plan_kwargs["reasoning_effort"] = use_effort
+        return call_model(url, model, plan_messages, max_tokens, tools=[], **plan_kwargs)
+
+    def _log_plan_diag(resp_data: dict, resp_elapsed: float) -> tuple[str, str, int]:
+        usage = resp_data.get("usage") or {}
+        p_tok = usage.get("prompt_tokens", 0)
+        c_tok = usage.get("completion_tokens", 0)
+        ttft = resp_data.get("_ttft", resp_elapsed)
+        decode_sec = resp_data.get("_decode_sec", 0.0)
+        if decode_sec > 0.05 and isinstance(c_tok, int) and c_tok > 0:
+            speed_label = f"dec={c_tok / decode_sec:.2f} tok/s"
+        elif resp_elapsed > 0 and isinstance(c_tok, int):
+            speed_label = f"{c_tok / resp_elapsed:.2f} tok/s"
+        else:
+            speed_label = "0.00 tok/s"
+        choices = resp_data.get("choices") or []
+        f_reason = resp_data.get("_finish_reason", "")
+        if not f_reason and choices and isinstance(choices[0], dict):
+            f_reason = choices[0].get("finish_reason", "") or ""
+        r_chars = resp_data.get("_reasoning_chars", 0)
+        if not isinstance(r_chars, int):
+            r_chars = 0
+        if isinstance(ttft, (int, float)) and isinstance(decode_sec, (int, float)) and decode_sec > 0.05:
+            time_label = f"{resp_elapsed:.2f}s (prefill={ttft:.1f}s, dec={decode_sec:.1f}s)"
+        else:
+            time_label = f"{resp_elapsed:.2f}s"
+        diag_parts = [
+            "plan",
+            time_label,
+            f"prompt={p_tok} tok",
+            f"out={c_tok} tok",
+            speed_label,
+        ]
+        if f_reason:
+            diag_parts.append(f"finish={f_reason}")
+        if r_chars > 0:
+            diag_parts.append(f"think_chars={r_chars}")
+        print("[" + " | ".join(diag_parts) + "]", file=sys.stderr)
+        raw_out = ""
+        if choices and isinstance(choices[0], dict):
+            raw_out = choices[0].get("message", {}).get("content", "") or ""
+        return raw_out, f_reason, r_chars
+
+    print("[plan] generating structured TODO plan...", file=sys.stderr)
+    cur_no_think = no_think
+    cur_effort = reasoning_effort
+    try:
+        data, elapsed = _invoke_plan_call(cur_no_think, cur_effort)
     except RuntimeError as exc:
         err_msg = str(exc)
         if (
-            (no_think or reasoning_effort)
+            (cur_no_think or cur_effort)
             and "HTTP 400" in err_msg
             and ("reasoning_effort" in err_msg or "chat_template_kwargs" in err_msg or "enable_thinking" in err_msg)
         ):
             print("[warning] server rejected reasoning control fields; retrying planner with defaults", file=sys.stderr)
+            cur_no_think = False
+            cur_effort = ""
             try:
-                data, _ = call_model(url, model, plan_messages, max_tokens, tools=[])
+                data, elapsed = _invoke_plan_call(False, "")
             except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
                 return False, f"error: planner request failed: {retry_exc}"
         else:
             return False, f"error: planner request failed: {err_msg}"
     except (TimeoutError, urllib.error.URLError) as exc:
         return False, f"error: planner request failed: {exc}"
-    choices = data.get("choices", [])
+
+    choices = data.get("choices") or []
     if not choices:
         return False, "error: planner returned no choices"
-    first_choice = choices[0]
-    raw_text = first_choice.get("message", {}).get("content", "")
-    if not raw_text:
+    raw_text, finish_reason, reasoning_chars = _log_plan_diag(data, elapsed)
+
+    if not raw_text.strip() and finish_reason == "length" and reasoning_chars > 0 and not cur_no_think:
+        print(
+            "[warning] planner exhausted max_tokens while thinking; retrying once with --no-think",
+            file=sys.stderr,
+        )
+        try:
+            data, elapsed = _invoke_plan_call(True, "")
+        except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
+            return False, f"error: planner retry failed: {retry_exc}"
+        choices = data.get("choices") or []
+        if not choices:
+            return False, "error: planner returned no choices"
+        raw_text, finish_reason, reasoning_chars = _log_plan_diag(data, elapsed)
+
+    if not raw_text or not raw_text.strip():
+        if finish_reason == "length":
+            return (
+                False,
+                f"error: planner exhausted max_tokens (finish=length, think_chars={reasoning_chars})",
+            )
         return False, "error: planner produced empty plan"
+
     cleaned = re.sub(r"^```(?:markdown)?\s*", "", raw_text.strip())
     cleaned = re.sub(r"\s*```$", "", cleaned.strip())
     items = _parse_todo_items(cleaned)
     if not items:
         return False, f"error: planner failed to generate valid checklist items:\n{raw_text}"
     return True, cleaned
+
+
+def _filter_plan_tools(active_tools: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for tool in active_tools:
+        fn_name = tool.get("function", {}).get("name", "")
+        if fn_name in PLAN_TOOL_NAMES:
+            out.append(tool)
+    return out
+
+
+def _build_plan_discovery_prompt(prepared_prompt: str, todo_path: Path) -> str:
+    return (
+        f"{prepared_prompt}\n\n"
+        "Planning phase instructions:\n"
+        "1. First use read/search tools (glob_files, grep_files, read_file, list_dir) to inspect all "
+        "referenced files, directories, symbols, and code context needed to make an accurate plan.\n"
+        "2. Do not edit or write code files yet.\n"
+        "3. Once you have gathered enough context, call create_plan with a clear goal and concrete "
+        f"sequential tasks (target file: {todo_path})."
+    )
+
+
+def _run_plan_workflow(
+    raw_prompt: str,
+    url: str,
+    model: str,
+    system_prompt: str,
+    workspace: Path,
+    catalog: dict[str, dict[str, str]],
+    max_tokens: int,
+    active_tools: list[dict],
+    access_state: dict,
+    max_rounds: int,
+    step: bool,
+    raw_todo_path: str = "",
+    ctx_limit: int = 0,
+    no_think: bool = False,
+    reasoning_effort: str = "",
+    stats_path: Path | None = None,
+    followup_out: dict | None = None,
+) -> tuple[int, Path | None]:
+    user_msg = _prepare_user_message(raw_prompt, workspace, access_state)
+    plan_target_root = access_state["active_root"]
+    if raw_todo_path:
+        target_todo_arg = raw_todo_path
+    else:
+        target_todo_arg = str(plan_target_root / ".todo.md")
+
+    auth_ok, auth_path = authorize_path(target_todo_arg, "write", workspace, access_state)
+    if not auth_ok:
+        print(auth_path, file=sys.stderr)
+        return 1, None
+    assert isinstance(auth_path, Path)
+    plan_todo_path = auth_path
+    if _is_special_or_dir(plan_todo_path):
+        print(f"blocked: target is a directory or special file: {target_todo_arg}", file=sys.stderr)
+        return 1, None
+    if plan_todo_path.exists() and not _confirm_action(f"[plan] Overwrite existing {plan_todo_path}? [Y/n]: "):
+        print("blocked: user declined overwriting existing TODO plan", file=sys.stderr)
+        return 1, None
+
+    plan_tools = _filter_plan_tools(active_tools)
+    plan_path: Path | None = None
+
+    if plan_tools:
+        plan_messages: list[dict] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": _build_plan_discovery_prompt(user_msg, plan_todo_path)},
+        ]
+        plan_out: dict = {}
+        print("[plan] gathering context with read/search tools before creating plan...", file=sys.stderr)
+        turn_ok = run_turn(
+            url,
+            model,
+            plan_messages,
+            workspace,
+            catalog,
+            max_tokens,
+            plan_tools,
+            access_state,
+            max_rounds,
+            ctx_limit=ctx_limit,
+            no_think=no_think,
+            reasoning_effort=reasoning_effort,
+            stats_path=stats_path,
+            plan_out=plan_out,
+            plan_default_path=plan_todo_path,
+            plan_preauthorized_path=plan_todo_path,
+        )
+        if not turn_ok:
+            return 1, None
+        if isinstance(plan_out.get("todo_path"), Path):
+            plan_path = plan_out["todo_path"]
+        else:
+            last_content = ""
+            for msg in reversed(plan_messages):
+                if msg.get("role") == "assistant" and isinstance(msg.get("content"), str):
+                    last_content = msg["content"]
+                    break
+            cleaned_direct = re.sub(r"^```(?:markdown)?\s*", "", last_content.strip())
+            cleaned_direct = re.sub(r"\s*```$", "", cleaned_direct.strip())
+            if cleaned_direct and _parse_todo_items(cleaned_direct):
+                plan_body = cleaned_direct
+            else:
+                dir_hint = tool_list_dir(str(plan_target_root), workspace, access_state)
+                if dir_hint.startswith("error:") or dir_hint.startswith("blocked:"):
+                    dir_hint = ""
+                synth_prompt = user_msg
+                if last_content.strip():
+                    synth_prompt = synth_prompt + "\n\nGathered codebase notes:\n" + last_content.strip()
+                plan_ok, plan_body = _generate_todo_plan(
+                    synth_prompt,
+                    url,
+                    model,
+                    max_tokens,
+                    workspace_hint=dir_hint,
+                    no_think=no_think,
+                    reasoning_effort=reasoning_effort,
+                )
+                if not plan_ok:
+                    print(plan_body, file=sys.stderr)
+                    return 1, None
+            encoded = (plan_body + "\n").encode("utf-8")
+            if len(encoded) > MAX_WRITE_BYTES:
+                print(f"blocked: plan exceeds {MAX_WRITE_BYTES} bytes", file=sys.stderr)
+                return 1, None
+            try:
+                plan_todo_path.parent.mkdir(parents=True, exist_ok=True)
+                plan_todo_path.write_bytes(encoded)
+            except OSError as exc:
+                print(f"error: cannot write todo file: {exc}", file=sys.stderr)
+                return 1, None
+            plan_path = plan_todo_path
+            print(f"[plan] cached TODO plan to {plan_path}", file=sys.stderr)
+    else:
+        dir_hint = tool_list_dir(str(plan_target_root), workspace, access_state)
+        if dir_hint.startswith("error:") or dir_hint.startswith("blocked:"):
+            dir_hint = ""
+        plan_ok, plan_body = _generate_todo_plan(
+            user_msg,
+            url,
+            model,
+            max_tokens,
+            workspace_hint=dir_hint,
+            no_think=no_think,
+            reasoning_effort=reasoning_effort,
+        )
+        if not plan_ok:
+            print(plan_body, file=sys.stderr)
+            return 1, None
+        encoded = (plan_body + "\n").encode("utf-8")
+        if len(encoded) > MAX_WRITE_BYTES:
+            print(f"blocked: plan exceeds {MAX_WRITE_BYTES} bytes", file=sys.stderr)
+            return 1, None
+        try:
+            plan_todo_path.parent.mkdir(parents=True, exist_ok=True)
+            plan_todo_path.write_bytes(encoded)
+        except OSError as exc:
+            print(f"error: cannot write todo file: {exc}", file=sys.stderr)
+            return 1, None
+        plan_path = plan_todo_path
+        print(f"[plan] cached TODO plan to {plan_path}", file=sys.stderr)
+
+    todo_rc = _run_todo_loop(
+        plan_path,
+        url,
+        model,
+        system_prompt,
+        workspace,
+        catalog,
+        max_tokens,
+        active_tools,
+        access_state,
+        plan_target_root,
+        max_rounds,
+        step,
+        ctx_limit=ctx_limit,
+        no_think=no_think,
+        reasoning_effort=reasoning_effort,
+        stats_path=stats_path,
+        followup_out=followup_out,
+    )
+    return todo_rc, plan_target_root
 
 
 def _run_interactive_repl(
@@ -4535,42 +4944,8 @@ def _run_interactive_repl(
             if not plan_prompt:
                 print("usage: /plan <task description>", file=sys.stderr)
                 continue
-            plan_roots = extract_prompt_roots(plan_prompt, workspace, default_root)
-            plan_target_root = default_root
-            if len(plan_roots) == 1 and default_root == workspace:
-                plan_target_root = plan_roots[0]
-                access_state["allowed_read_roots"].add(plan_target_root)
-                access_state["active_root"] = plan_target_root
-            auth_ok, auth_path = authorize_path(str(plan_target_root / ".todo.md"), "write", workspace, access_state)
-            if not auth_ok:
-                print(auth_path, file=sys.stderr)
-                continue
-            assert isinstance(auth_path, Path)
-            plan_todo_path = auth_path
-            dir_hint = tool_list_dir(str(plan_target_root), workspace, access_state)
-            if dir_hint.startswith("error:") or dir_hint.startswith("blocked:"):
-                dir_hint = ""
-            plan_ok, plan_body = _generate_todo_plan(
+            todo_rc, _ = _run_plan_workflow(
                 plan_prompt,
-                url,
-                model,
-                max_tokens,
-                workspace_hint=dir_hint,
-                no_think=no_think,
-                reasoning_effort=reasoning_effort,
-            )
-            if not plan_ok:
-                print(plan_body, file=sys.stderr)
-                continue
-            try:
-                plan_todo_path.write_text(plan_body + "\n", encoding="utf-8")
-            except OSError as exc:
-                print(f"error: cannot write todo file: {exc}", file=sys.stderr)
-                continue
-
-            print(f"[plan] cached TODO plan to {plan_todo_path}", file=sys.stderr)
-            todo_rc = _run_todo_loop(
-                plan_todo_path,
                 url,
                 model,
                 system_prompt,
@@ -4579,7 +4954,6 @@ def _run_interactive_repl(
                 max_tokens,
                 active_tools,
                 access_state,
-                plan_target_root,
                 max_rounds,
                 step,
                 ctx_limit=ctx_limit,
@@ -4772,46 +5146,9 @@ def main() -> int:
         if not plan_prompt:
             print("error: --plan requires a prompt via --prompt or --prompt-file", file=sys.stderr)
             return 1
-        plan_roots = extract_prompt_roots(plan_prompt, workspace, default_root)
-        plan_target_root = default_root
-        if len(plan_roots) == 1 and default_root == workspace:
-            plan_target_root = plan_roots[0]
-            access_state["allowed_read_roots"].add(plan_target_root)
-            access_state["active_root"] = plan_target_root
-        if args.todo_file:
-            raw_todo_path = args.todo_file
-        else:
-            raw_todo_path = str(plan_target_root / ".todo.md")
-        auth_ok, auth_path = authorize_path(raw_todo_path, "write", workspace, access_state)
-        if not auth_ok:
-            print(auth_path, file=sys.stderr)
-            return 1
-        assert isinstance(auth_path, Path)
-        plan_todo_path = auth_path
-        dir_hint = tool_list_dir(str(plan_target_root), workspace, access_state)
-        if dir_hint.startswith("error:") or dir_hint.startswith("blocked:"):
-            dir_hint = ""
-        plan_ok, plan_body = _generate_todo_plan(
-            plan_prompt,
-            args.url,
-            args.model,
-            args.max_tokens,
-            workspace_hint=dir_hint,
-            no_think=args.no_think,
-            reasoning_effort=args.reasoning_effort,
-        )
-        if not plan_ok:
-            print(plan_body, file=sys.stderr)
-            return 1
-        try:
-            plan_todo_path.write_text(plan_body + "\n", encoding="utf-8")
-        except OSError as exc:
-            print(f"error: cannot write todo file: {exc}", file=sys.stderr)
-            return 1
-        print(f"[plan] cached TODO plan to {plan_todo_path}", file=sys.stderr)
         todo_followup: dict = {}
-        todo_rc = _run_todo_loop(
-            plan_todo_path,
+        todo_rc, plan_target_root = _run_plan_workflow(
+            plan_prompt,
             args.url,
             args.model,
             system_prompt,
@@ -4820,9 +5157,9 @@ def main() -> int:
             args.max_tokens,
             active_tools,
             access_state,
-            plan_target_root,
             args.max_rounds,
             args.step,
+            raw_todo_path=args.todo_file,
             ctx_limit=ctx_limit,
             no_think=args.no_think,
             reasoning_effort=args.reasoning_effort,
@@ -4831,6 +5168,10 @@ def main() -> int:
         )
 
         if todo_rc == 0 and isinstance(todo_followup.get("initial_input"), str):
+            if plan_target_root is not None:
+                repl_root = plan_target_root
+            else:
+                repl_root = default_root
             return _run_interactive_repl(
                 args.url,
                 args.model,
@@ -4840,7 +5181,7 @@ def main() -> int:
                 args.max_tokens,
                 active_tools,
                 access_state,
-                plan_target_root,
+                repl_root,
                 args.max_rounds,
                 args.step,
                 ref_text=ref_text,

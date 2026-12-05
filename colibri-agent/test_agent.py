@@ -1351,6 +1351,324 @@ class AgentGateTests(unittest.TestCase):
         self.assertEqual([m.get("tool_call_id") for m in batch_msgs[3:]], ["bp1", "bp2"])
         self.assertIn("skipped: deferred to TODO plan", batch_msgs[4]["content"])
 
+    def test_bare_filename_search_and_ref_dir_precedence(self) -> None:
+        src_dir = self.ws / "src"
+        src_dir.mkdir()
+        lexer = src_dir / "lexer.c"
+        lexer.write_text("int next_token(void) { return 0; }\n", encoding="utf-8")
+        tests_dir = self.ws / "tests"
+        tests_dir.mkdir()
+
+        outside = Path(self.tmp.name) / "leak.c"
+        outside.write_text("secret\n", encoding="utf-8")
+        (self.ws / "escape.c").symlink_to(outside)
+
+        state = agent._new_access_state(self.ws)
+        prep = agent._prepare_user_message("improve and expand lexer.c and escape.c", self.ws, state)
+        self.assertEqual(state["active_root"], self.ws.resolve())
+        self.assertIn(lexer.resolve(), state["allowed_read_files"])
+        self.assertNotIn(outside.resolve(), state["allowed_read_files"])
+        self.assertIn("detected target file from prompt:", prep)
+        self.assertIn(str(lexer.resolve()), prep)
+
+        agent._prepare_user_message("fix tests in repo", self.ws, state)
+        self.assertEqual(state["active_root"], self.ws.resolve())
+
+        ext_a = Path(self.tmp.name) / "proj_a"
+        ext_b = Path(self.tmp.name) / "proj_b"
+        ext_a.mkdir()
+        ext_b.mkdir()
+        (ext_a / "a.c").write_text("int a = 1;\n", encoding="utf-8")
+        ref_state = agent._new_access_state(self.ws)
+        default_root = agent._seed_reference_roots(f"root: {ext_a}", self.ws, ref_state)
+        self.assertEqual(default_root, ext_a.resolve())
+        self.assertEqual(ref_state["active_root"], ext_a.resolve())
+
+        prep_dir = agent._prepare_user_message(f"inspect {ext_b} now", self.ws, ref_state)
+        self.assertEqual(ref_state["active_root"], ext_b.resolve())
+        self.assertIn(ext_a.resolve(), ref_state["allowed_read_roots"])
+        self.assertIn(ext_b.resolve(), ref_state["allowed_read_roots"])
+        self.assertIn("detected target directory from prompt:", prep_dir)
+
+    def test_plan_workflow_reads_files_before_create_plan_and_fallbacks(self) -> None:
+        src_dir = self.ws / "src"
+        src_dir.mkdir()
+        lexer = src_dir / "lexer.c"
+        lexer.write_text("enum Token { TOK_EOF };\n", encoding="utf-8")
+        state = agent._new_access_state(self.ws)
+        seen_tool_names: list[list[str]] = []
+
+        def fake_call_model(_url, _model, _messages, _max_tokens, tools=None, **kwargs):
+            tool_names: list[str] = []
+            if isinstance(tools, list):
+                for tdef in tools:
+                    tool_names.append(tdef.get("function", {}).get("name", ""))
+            seen_tool_names.append(tool_names)
+            step_num = len(seen_tool_names)
+            if step_num == 1:
+                return (
+                    {
+                        "usage": {"prompt_tokens": 80, "completion_tokens": 12},
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [{
+                                    "id": "rf1",
+                                    "type": "function",
+                                    "function": {"name": "read_file", "arguments": '{"path":"src/lexer.c"}'},
+                                }],
+                            }
+                        }],
+                    },
+                    0.1,
+                )
+            if step_num == 2:
+                return (
+                    {
+                        "usage": {"prompt_tokens": 120, "completion_tokens": 18},
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [{
+                                    "id": "cp1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "create_plan",
+                                        "arguments": '{"goal":"Expand lexer","tasks":[{"title":"Add tokens","details":"Edit src/lexer.c"}]}',
+                                    },
+                                }],
+                            }
+                        }],
+                    },
+                    0.1,
+                )
+            return (
+                {
+                    "usage": {"prompt_tokens": 60, "completion_tokens": 5},
+                    "choices": [{"message": {"role": "assistant", "content": "done"}}],
+                },
+                0.1,
+            )
+
+        custom_plan = self.ws / "custom.todo.md"
+        with mock.patch("sys.stdin.isatty", return_value=False):
+            with mock.patch("agent.call_model", side_effect=fake_call_model):
+                rc, target_root = agent._run_plan_workflow(
+                    "improve lexer.c",
+                    "http://127.0.0.1:8000/v1/chat/completions",
+                    "m",
+                    "sys",
+                    self.ws,
+                    {},
+                    256,
+                    agent.TOOLS,
+                    state,
+                    agent.MAX_TOOL_ROUNDS,
+                    False,
+                    raw_todo_path=str(custom_plan),
+                    no_think=True,
+                )
+        self.assertEqual(rc, 0)
+        self.assertEqual(target_root, self.ws.resolve())
+        self.assertIn("read_file", seen_tool_names[0])
+        self.assertIn("create_plan", seen_tool_names[0])
+        self.assertNotIn("write_file", seen_tool_names[0])
+        self.assertNotIn("edit_file", seen_tool_names[0])
+        self.assertNotIn("run_shell", seen_tool_names[0])
+        self.assertIn("edit_file", seen_tool_names[2])
+        self.assertNotIn("create_plan", seen_tool_names[2])
+        self.assertIn("- [x] Add tokens", custom_plan.read_text(encoding="utf-8"))
+
+        seen_retry_flags: list[bool] = []
+
+        def fake_plan_retry(_url, _model, _messages, _max_tokens, _tools=None, **kwargs):
+            seen_retry_flags.append(bool(kwargs.get("no_think")))
+            if len(seen_retry_flags) == 1:
+                return (
+                    {
+                        "usage": {"prompt_tokens": 50, "completion_tokens": 256},
+                        "_reasoning_chars": 1200,
+                        "_finish_reason": "length",
+                        "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": ""}}],
+                    },
+                    0.1,
+                )
+            return (
+                {
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 20},
+                    "_reasoning_chars": 0,
+                    "_finish_reason": "stop",
+                    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "- [ ] Task A\n  Do A"}}],
+                },
+                0.1,
+            )
+
+        with mock.patch("agent.call_model", side_effect=fake_plan_retry):
+            ok_retry, plan_text = agent._generate_todo_plan(
+                "fix lexer.c",
+                "http://127.0.0.1:8000/v1/chat/completions",
+                "m",
+                256,
+                reasoning_effort="low",
+            )
+        self.assertTrue(ok_retry)
+        self.assertEqual(seen_retry_flags, [False, True])
+        self.assertIn("- [ ] Task A", plan_text)
+
+    def test_run_turn_empty_length_loop_guard_ctx_floor_and_thinking_timer(self) -> None:
+        todo_file = self.ws / "TODO.md"
+        todo_file.write_text("- [ ] Task 1\n", encoding="utf-8")
+        state = agent._new_access_state(self.ws)
+        empty_len_resp = (
+            {
+                "usage": {"prompt_tokens": 40, "completion_tokens": 256},
+                "_reasoning_chars": 900,
+                "_finish_reason": "length",
+                "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": ""}}],
+            },
+            0.1,
+        )
+        with mock.patch("agent.call_model", return_value=empty_len_resp):
+            rc_len = agent._run_todo_loop(
+                todo_file,
+                "http://127.0.0.1:8000/v1/chat/completions",
+                "m",
+                "sys",
+                self.ws,
+                {},
+                256,
+                agent.TOOLS,
+                state,
+                self.ws,
+                agent.MAX_TOOL_ROUNDS,
+                False,
+            )
+        self.assertEqual(rc_len, 1)
+        self.assertIn("- [ ] Task 1", todo_file.read_text(encoding="utf-8"))
+
+        target = self.ws / "demo.txt"
+        target.write_text("alpha\n", encoding="utf-8")
+        edit_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "edit demo"},
+        ]
+        bad_edit_call = {
+            "id": "e1",
+            "type": "function",
+            "function": {"name": "edit_file", "arguments": '{"path":"demo.txt","old_text":"missing","new_text":"beta"}'},
+        }
+        bad_edit_call2 = {
+            "id": "e2",
+            "type": "function",
+            "function": {"name": "edit_file", "arguments": '{"path":"demo.txt","old_text":"missing","new_text":"beta"}'},
+        }
+        good_edit_call = {
+            "id": "e3",
+            "type": "function",
+            "function": {"name": "edit_file", "arguments": '{"path":"demo.txt","old_text":"alpha","new_text":"beta"}'},
+        }
+        with mock.patch(
+            "agent.call_model",
+            side_effect=[
+                ({"usage": {"prompt_tokens": 20, "completion_tokens": 5}, "choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [bad_edit_call]}}]}, 0.1),
+                ({"usage": {"prompt_tokens": 25, "completion_tokens": 5}, "choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [bad_edit_call2]}}]}, 0.1),
+                ({"usage": {"prompt_tokens": 30, "completion_tokens": 5}, "choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [good_edit_call]}}]}, 0.1),
+                ({"usage": {"prompt_tokens": 35, "completion_tokens": 3}, "choices": [{"message": {"role": "assistant", "content": "done"}}]}, 0.1),
+            ],
+        ):
+            ok_edit = agent.run_turn("http://127.0.0.1:8000/v1/chat/completions", "m", edit_msgs, self.ws, {}, 128, agent.TOOLS)
+        self.assertTrue(ok_edit)
+        self.assertIn("blocked: identical tool call repeated", edit_msgs[5]["content"])
+        self.assertEqual(target.read_text(encoding="utf-8"), "beta\n")
+
+        seen_sizes: list[int] = []
+
+        def fake_small_ctx(_url, _model, req_msgs, _max_tokens, _tools=None, **kwargs):
+            seen_sizes.append(agent._estimate_messages_chars(req_msgs))
+            return (
+                {
+                    "usage": {"prompt_tokens": 1200, "completion_tokens": 4},
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                },
+                0.1,
+            )
+
+        small_ctx_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "s1"}]},
+            {"role": "tool", "tool_call_id": "s1", "content": "head1\n" + ("A" * 10000)},
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "s2"}]},
+            {"role": "tool", "tool_call_id": "s2", "content": "head2\n" + ("B" * 10000)},
+        ]
+        with mock.patch.dict(os.environ, {"Q36_MAXT": "8192"}):
+            with mock.patch("agent.call_model", side_effect=fake_small_ctx):
+                ok_small = agent.run_turn("http://127.0.0.1:8000/v1/chat/completions", "m", small_ctx_msgs, self.ws, {}, 2048, agent.TOOLS)
+        self.assertTrue(ok_small)
+        self.assertLess(seen_sizes[0], 18500)
+
+        sse_lines = [
+            b'data: {"choices":[{"delta":{"reasoning_content":"step 1"}}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"tc1","function":{"name":"list_dir","arguments":"{\\"path\\":\\".\\"}"}}]}}]}\n',
+            b"data: [DONE]\n",
+        ]
+        fake_resp = mock.MagicMock()
+        fake_resp.headers = {"Content-Type": "text/event-stream"}
+        fake_resp.__iter__.return_value = iter(sse_lines)
+        fake_resp.__enter__.return_value = fake_resp
+        stderr_buf = io.StringIO()
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp):
+            with mock.patch("sys.stderr", stderr_buf):
+                tc_data, _ = agent.call_model("http://127.0.0.1:8000/v1/chat/completions", "m", [], 64)
+        self.assertEqual(tc_data["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "list_dir")
+        self.assertRegex(stderr_buf.getvalue(), r"\[thinking\]\s+\d+\.\ds\n")
+
+    def test_main_plan_and_todo_followup_repl_root(self) -> None:
+        ext_dir = Path(self.tmp.name) / "ext_plan"
+        ext_dir.mkdir()
+        seen_repl_roots: list[Path] = []
+
+        def fake_plan_workflow(*_args, **kwargs):
+            kwargs["followup_out"]["initial_input"] = "next step"
+            return 0, ext_dir.resolve()
+
+        def fake_repl(*args, **_kwargs):
+            seen_repl_roots.append(args[8])
+            return 0
+
+        with mock.patch("agent._fetch_model_context_length", return_value=16384):
+            with mock.patch("agent._run_plan_workflow", side_effect=fake_plan_workflow):
+                with mock.patch("agent._run_interactive_repl", side_effect=fake_repl):
+                    with mock.patch.object(
+                        agent.sys,
+                        "argv",
+                        ["agent.py", "--workspace", str(self.ws), "--plan", "--prompt", "do x"],
+                    ):
+                        rc_plan = agent.main()
+        self.assertEqual(rc_plan, 0)
+        self.assertEqual(seen_repl_roots, [ext_dir.resolve()])
+
+        todo_file = self.ws / "TODO.md"
+        todo_file.write_text("- [ ] item\n", encoding="utf-8")
+
+        def fake_todo_loop(*_args, **kwargs):
+            kwargs["followup_out"]["initial_input"] = "follow todo"
+            return 0
+
+        with mock.patch("agent._fetch_model_context_length", return_value=16384):
+            with mock.patch("agent._run_todo_loop", side_effect=fake_todo_loop):
+                with mock.patch("agent._run_interactive_repl", side_effect=fake_repl):
+                    with mock.patch.object(
+                        agent.sys,
+                        "argv",
+                        ["agent.py", "--workspace", str(self.ws), "-t", str(todo_file)],
+                    ):
+                        rc_todo = agent.main()
+        self.assertEqual(rc_todo, 0)
+        self.assertEqual(seen_repl_roots, [ext_dir.resolve(), self.ws.resolve()])
+
 
 if __name__ == "__main__":
     unittest.main()

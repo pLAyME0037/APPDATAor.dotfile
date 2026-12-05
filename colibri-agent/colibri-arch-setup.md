@@ -475,12 +475,17 @@ time curl -s http://127.0.0.1:8000/v1/chat/completions \
     blocking across `read_file`/`glob_files`/`grep_files`; prompting for an
     external file auto-switches `active_root` to its parent dir while still
     confirming `[read] Allow access? [Y/n]` for sibling files, and `build/` is
-    ignored in directory walks); `validate_shell_command`
+    ignored in directory walks; bare filenames like `lexer.c` resolve against
+    `active_root` with bounded recursive fallback search inside `active_root`
+    when not at top level); `validate_shell_command`
     enforces `60s` timeout, `12 KB` output cap, `[Y/n]` confirmation, and blocks
     destructive commands, `$'...'`/comment/wrapper bypasses, and `xargs` escapes.
   - Use `-r <file>` (`--ref-file`, up to 16 KB) to pin a file as reference
     context alongside a positional prompt, and `-f <file>` (`--prompt-file`) when
     the file itself is the prompt.
+  - `--plan` / `/plan` defaults to `--no-think` in `colibri_ask`, lets the
+    model inspect referenced files via read-only tools before calling
+    `create_plan`, and executes each `.todo.md` task with fresh context.
 - **Live `SKILL.md` Benchmark (`qwen3.6-colibri`):**
   - Prompt 1 (`caveman` skill + `write_file` + `run_shell` for `hello.py`):
     - Round 1 (`load_skill`): `130.81s` (`prompt=606`, `out=27`, `0.21 tok/s`)
@@ -541,8 +546,8 @@ colibri_ask() {
         return 0
     fi
 
-    if [ ! -x "${coli_bin}" ] || [ ! -d "${model_dir}" ] || [ ! -f "${agent_py}" ]; then
-        printf 'missing required path: %s | %s | %s\n' "${coli_bin}" "${model_dir}" "${agent_py}" >&2
+    if [ ! -f "${agent_py}" ]; then
+        printf 'missing required path: %s\n' "${agent_py}" >&2
         return 1
     fi
 
@@ -561,6 +566,10 @@ colibri_ask() {
             fi
         fi
     else
+        if [ ! -x "${coli_bin}" ] || [ ! -d "${model_dir}" ]; then
+            printf 'missing required path: %s | %s\n' "${coli_bin}" "${model_dir}" >&2
+            return 1
+        fi
         local port_bound=0
         if ss -tln | awk -v addr="${host}:${port}" 'NR > 1 && $4 == addr { found = 1 } END { exit !found }'; then
             port_bound=1
@@ -627,7 +636,6 @@ colibri_ask() {
     local explicit_skill=0
     local has_no_tools=0
     local use_no_think=1
-    local is_plan=0
     local has_explicit_input=0
 
     while [ "$#" -gt 0 ]; do
@@ -688,7 +696,6 @@ colibri_ask() {
             shift 2
             ;;
         --plan|-p)
-            is_plan=1
             agent_args+=("--plan")
             shift
             ;;
@@ -719,11 +726,7 @@ colibri_ask() {
     fi
 
     if [ "${use_no_think}" -eq 1 ]; then
-        if [ "${is_plan}" -eq 1 ]; then
-            agent_args=("--reasoning-effort" "low" "${agent_args[@]}")
-        else
-            agent_args=("--no-think" "${agent_args[@]}")
-        fi
+        agent_args=("--no-think" "${agent_args[@]}")
     fi
 
     if [ "${use_default_skill}" -eq 1 ]; then
