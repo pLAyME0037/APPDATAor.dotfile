@@ -1,0 +1,253 @@
+/* Catppuccin Mocha palette matching ./style.css — strict 0px TUI geometry */
+window.sidebar-root {
+    --bg: #1e1e2e;
+    --bg-light: #45475a;
+    --bg-deep: #181825;
+    --bg-canvas: #11111b;
+    --fg: #cdd6f4;
+    --rose: #f5e0dc;
+    --flamingo: #f2cdcd;
+    --pink: #f5c2e7;
+    --maroon: #eba0ac;
+    --red: #f38ba8;
+    --orange: #fab387;
+    --yellow: #f9e2af;
+    --green: #a6e3a1;
+    --teal: #94e2d5;
+    --skyblue: #89dceb;
+    --cyan: #74c7ec;
+    --blue: #89b4fa;
+    --lavender: #b4befe;
+    --magenta: #cba6f7;
+
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: "MesloLGL Nerd Font Propo", "MesloLGL Nerd Font", "Symbols Nerd Font", monospace;
+    font-size: 16px;
+    border-right: 1px solid var(--bg-light);
+}
+
+window.sidebar-root * {
+    font-family: "MesloLGL Nerd Font Propo", "MesloLGL Nerd Font", "Symbols Nerd Font", monospace;
+    border-radius: 0px;
+    box-shadow: none;
+    outline-offset: 0px;
+}
+
+.tui-scroll {
+    background-color: transparent;
+}
+
+.tui-main-box {
+    padding: 6px 10px 10px 10px;
+}
+
+.tui-header-bar {
+    background-color: transparent;
+    border-top: 2px solid var(--magenta);
+    border-bottom: 2px solid var(--magenta);
+    padding: 4px 2px;
+}
+
+.tui-brand {
+    color: var(--magenta);
+    font-weight: 700;
+}
+
+.tui-card {
+    background-color: transparent;
+    padding: 4px 0px;
+}
+
+.tui-card-title {
+    color: var(--lavender);
+    font-weight: 700;
+    border-bottom: 1px solid var(--bg-light);
+    padding-bottom: 2px;
+    margin-bottom: 2px;
+}
+
+.tui-sec-tray {
+    color: var(--lavender);
+    border-bottom-color: var(--lavender);
+}
+
+.tui-sec-audio {
+    color: var(--pink);
+    border-bottom-color: var(--pink);
+}
+
+.tui-sec-net {
+    color: var(--skyblue);
+    border-bottom-color: var(--skyblue);
+}
+
+.tui-sec-bt {
+    color: var(--blue);
+    border-bottom-color: var(--blue);
+}
+
+.tui-sec-extra {
+    color: var(--orange);
+    border-bottom-color: var(--orange);
+}
+
+.tui-sec-pwr {
+    color: var(--magenta);
+    border-bottom-color: var(--magenta);
+}
+
+.tui-subbox {
+    background-color: var(--bg-deep);
+    padding: 4px 6px;
+}
+
+.tui-btn {
+    background-color: transparent;
+    background-image: none;
+    color: var(--fg);
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 2px 6px;
+    min-height: 24px;
+    min-width: 0px;
+}
+
+.tui-btn:hover {
+    background-color: var(--bg-light);
+    border-bottom-color: var(--fg);
+}
+
+.tui-btn-active {
+    background-color: var(--bg-light);
+    color: var(--cyan);
+    border-bottom-color: var(--cyan);
+    font-weight: 700;
+}
+
+.tui-btn-accent {
+    color: var(--magenta);
+}
+
+.tui-btn-ok {
+    color: var(--green);
+}
+
+.tui-btn-warn {
+    color: var(--orange);
+}
+
+.tui-btn-danger {
+    color: var(--red);
+}
+
+.tui-btn-danger:hover {
+    background-color: var(--red);
+    color: var(--bg-deep);
+    border-bottom-color: var(--red);
+}
+
+.tui-entry {
+    background-color: var(--bg-canvas);
+    color: var(--fg);
+    border: none;
+    border-bottom: 2px solid var(--bg-light);
+    padding: 2px 6px;
+    min-height: 24px;
+    caret-color: var(--cyan);
+}
+
+.tui-entry:focus-within {
+    border-bottom-color: var(--cyan);
+}
+
+.tui-list {
+    background-color: var(--bg-deep);
+}
+
+.tui-list row {
+    padding: 2px 6px;
+    background-color: transparent;
+}
+
+.tui-list row:hover {
+    background-color: var(--bg-light);
+}
+
+.tui-cover-frame {
+    background-color: var(--bg-canvas);
+    min-width: 84px;
+    min-height: 84px;
+}
+
+.tui-wave-box {
+    background-color: var(--bg-canvas);
+}
+
+.tui-progress trough {
+    background-color: var(--bg-canvas);
+    min-height: 4px;
+}
+
+.tui-progress progress {
+    background-color: var(--cyan);
+    min-height: 4px;
+}
+
+window.sidebar-root .tui-dim {
+    color: #9399b2;
+    font-size: 14px;
+}
+
+.tui-ok {
+    color: var(--green);
+    font-weight: 700;
+}
+
+.tui-warn {
+    color: var(--yellow);
+    font-weight: 700;
+}
+
+.tui-err {
+    color: var(--red);
+    font-weight: 700;
+}
+
+.tui-cyan {
+    color: var(--cyan);
+}
+
+.tui-blue {
+    color: var(--blue);
+}
+
+.tui-teal {
+    color: var(--teal);
+}
+
+.tui-tray-btn {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 3px 6px;
+    min-width: 26px;
+    min-height: 26px;
+}
+
+.tui-tray-btn:hover {
+    border-bottom-color: var(--lavender);
+    background-color: var(--bg-light);
+}
+
+popover.tui-popover contents {
+    background-color: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--magenta);
+    border-radius: 0px;
+}
+
+popover.tui-popover modelbutton:hover {
+    background-color: var(--bg-light);
+}

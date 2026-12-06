@@ -1,18 +1,17 @@
 {
     "layer": "top",
     "position": "top",
-    "height": 20,
+    "height": 28,
     "spacing": 1,
     "margin": 0,
     "modules-left": [
+        "custom/power",
         "hyprland/workspaces",
         "hyprland/window",
         "custom/quote"
     ],
-    "modules-center": [],
-    //battery   //disk     // uptime      //updates        // systray
+    "modules-center": ["clock"],
     "modules-right": [
-        "tray",
         "hyprland/language",
         "pulseaudio",
         "backlight",
@@ -22,10 +21,7 @@
         "temperature",
         "custom/uptime",
         "network",
-        "battery",
-        "clock",
-        // "custom/updates",
-        "custom/power"
+        "battery"
     ],
 
     "hyprland/workspaces": {
@@ -46,43 +42,18 @@
     },
 
     "hyprland/window": {
-        "format": " {}",
-        "rewrite": {
-            "(.*)": "$1 ",
-        },
-        "separate-outputs": true
-    },
-
-    "custom/playerctl": {
-        "format": " 󰐊 {}",
-        "return-type": "json",
-        "max-length": 40,
-        "exec": "playerctl -a metadata --format '{\"text\": \"{{artist}} - {{markup_escape(title)}}\", \"tooltip\": \"{{playerName}} : {{artist}} - {{markup_escape(title)}}\", \"alt\": \"{{status}}\", \"class\": \"{{status}}\"}' -F",
-        "on-click": "playerctl play-pause",
-        "on-click-right": "playerctl next",
-    },
-
-    "custom/weather": {
-        "exec": "curl 'https://wttr.in/?format=1'",
-        "interval": 3600,
         "format": "{}",
-        "tooltip": true
+        "max-length": 45,
+        "separate-outputs": true
     },
 
     "custom/quote": {
         "format": "󰚛 {}",
+        "max-length": 40,
         "interval": 3600,
-        "exec": "fortune -s",
-        "on-click": "fortune | yad --text-info --width=400 --height=200 --title='Fortune'",
+        "exec": "d=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} && [ -d \"$d\" ] && q=$(fortune -s 2>/dev/null) && printf '%s' \"$q\" > \"$d/waybar-quote\" && printf '%s\\n' \"$q\" | tr '\\n\\t' '  ' | tr -s ' '",
+        "on-click": "f=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/waybar-quote\"; [ -r \"$f\" ] && command -v yad >/dev/null 2>&1 && yad --text-info --width=400 --height=200 --title='Fortune' < \"$f\"",
         "tooltip": true
-    },
-
-    "custom/updates": {
-        "format": "󰚰 {}",
-        "exec": "checkupdates | wc -l",
-        "interval": 3600,
-        "on-click": "kitty -e sudo pacman -Syu",
-        "signal": 8
     },
 
     "custom/uptime": {
@@ -101,21 +72,22 @@
     },
 
     "clock": {
-        "format": "󰥔 {:%H:%M}",
-        "format-alt": "󰃮 {:%Y-%m-%d}",
+        "interval": 1,
+        "format": "{:%H:%M:%S}",
+        "format-alt": "󰃮 {:%d-%b-%Y}",
         "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>",
         "calendar": {
-            "mode"          : "month",
-            "mode-mon-col"  : 3,
-            "weeks-pos"     : "right",
-            "on-scroll"     : 1,
+            "mode": "month",
+            "mode-mon-col": 3,
+            "weeks-pos": "right",
+            "on-scroll": 1,
             "on-click-right": "mode",
             "format": {
-                "months":     "<span color='#d3c6aa'><b>{}</b></span>",
-                "days":       "<span color='#e67e80'>{}</span>",
-                "weeks":      "<span color='#a7c080'><b>W{}</b></span>",
-                "weekdays":   "<span color='#7fbbb3'><b>{}</b></span>",
-                "today":      "<span color='#dbbc7f'><b><u>{}</u></b></span>"
+                "months":   "<span color='#f9e2af'><b>{}</b></span>",
+                "days":     "<span color='#cdd6f4'>{}</span>", 
+                "weeks":    "<span color='#a6e3a1'><b>W{}</b></span>",
+                "weekdays": "<span color='#eba0ac'><b>{}</b></span>",
+                "today":    "<span color='#fab387'><b><u>{}</u></b></span>"
             }
         },
         "actions": {
@@ -164,7 +136,7 @@
         "format-wifi": "󰖩 {essid} ({signalStrength}%)",
         "format-ethernet": "󰈀 {ifname}",
         "format-linked": "󰈀 {ifname} (No IP)",
-        "format-disconnected": "󰖪 LOL",
+        "format-disconnected": "󰖪 ",
         // "format-disconnected": "󰖪 Disconnected",
         "format-alt": "{ifname}: {ipaddr}/{cidr}",
         "tooltip-format": "{ifname}: {ipaddr}",
@@ -210,17 +182,12 @@
         "format-en": "US",
         "format-kh": "KH",
         // "keyboard-name": "at-translated-set-2-keyboard",
-        "on-click": "hyprctl switchxkblayout at-translated-set-2-keyboard next"
+        "on-click": "hyprctl switchxkblayout current next"
     },
 
     "custom/power": {
-        "format": " ",
-        "on-click": "$HOME/.config/waybar/scripts/power-drawer.sh",
+        "format": "",
+        "on-click": "$HOME/.config/waybar/scripts/sidebar-toggle.sh",
         "tooltip": false
-    },
-
-    "tray": {
-        "icon-size": 18,
-        "spacing": 5
     }
 }

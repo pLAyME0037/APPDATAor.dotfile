@@ -1,4 +1,6 @@
-/*Colorschemes, there are Gruvbox, Tokyo Night, and Everforest by default. The way it works is whichever colorscheme section is defined last will be used. Here everforest is last, but put any one you want to use as the last one.*/
+/* Colorschemes: Gruvbox Dark, Pastel TTY, Everforest Dark, Tokyo Night, and
+ * Catppuccin Mocha. Whichever colorscheme section is defined last is active
+ * (currently Catppuccin Mocha). */
 
 /* Gruvbox Dark Colors */
 @define-color background #282828;
@@ -60,7 +62,7 @@
 @define-color magenta #bb9af7;
 
 
-/* Catppuccine Mocha */
+/* Catppuccin Mocha */
 @define-color black     #11111b;
 @define-color background #1e1e2e;
 @define-color background-light #45475a;
@@ -125,8 +127,9 @@
     /* Base styling for all modules */
     border: none;
     border-radius: 0;
-    font-family: "MesloLGL Nerd Font", monospace;
-    font-size: 16px;
+    font-family: "CaskaydiaMono NFP", "CaskaydiaMono NF", "Symbols Nerd Font", monospace;
+    font-size: 0.8rem;
+    min-width: 0;
     min-height: 0;
 }
 
@@ -137,6 +140,44 @@ window#waybar {
 
 #language {
     min-width: 20px;
+}
+
+#custom-power, #idle_inhibitor {
+    min-width: 24px;
+}
+
+@keyframes border-alpha-sweep {
+    0% {
+        border-top-color: alpha(currentColor, 0.18);
+        border-bottom-color: alpha(currentColor, 0.18);
+    }
+    20% {
+        border-top-color: alpha(currentColor, 1.0);
+        border-bottom-color: alpha(currentColor, 1.0);
+    }
+    45% {
+        border-top-color: alpha(currentColor, 0.18);
+        border-bottom-color: alpha(currentColor, 0.18);
+    }
+    100% {
+        border-top-color: alpha(currentColor, 0.18);
+        border-bottom-color: alpha(currentColor, 0.18);
+    }
+}
+
+@keyframes border-bottom-alpha-sweep {
+    0% {
+        border-bottom-color: alpha(currentColor, 0.18);
+    }
+    20% {
+        border-bottom-color: alpha(currentColor, 1.0);
+    }
+    45% {
+        border-bottom-color: alpha(currentColor, 0.18);
+    }
+    100% {
+        border-bottom-color: alpha(currentColor, 0.18);
+    }
 }
 
 /* Common module styling with border-bottom */
@@ -151,11 +192,25 @@ window#waybar {
     background-color: transparent;
 }
 
+#custom-power, #window, #custom-quote, #mode, #mpd, #custom-playerctl,
+#clock, #custom-weather, #language, #pulseaudio, #backlight, #cpu,
+#memory, #disk, #temperature, #custom-uptime, #network, #battery,
+#custom-updates, #idle_inhibitor.activated {
+    border-top-color: alpha(currentColor, 0.18);
+    border-bottom-color: alpha(currentColor, 0.18);
+    animation-name: border-alpha-sweep;
+    animation-duration: 4s;
+    animation-timing-function: steps(48);
+    animation-iteration-count: infinite;
+}
+
 /* Workspaces styling */
 #workspaces button {
     padding: 0 10px;
     background-color: transparent;
     color: @workspaces-color;
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
     margin: 0;
 }
 
@@ -190,186 +245,163 @@ window#waybar {
 window#waybar.empty #window {
     background-color: transparent;
     border-bottom-color: transparent;
-    border-top-color: transparent; 
+    border-top-color: transparent;
+    animation: none;
 }
 
 #mode {
     color: @mode-color;
     border-bottom-color: @mode-color;
+    animation-delay: 0.4s;
 }
 
 #mpd {
     color: @mpd-color;
     border-bottom-color: @mpd-color;
+    animation-delay: 0.85s;
 }
 
 #mpd.disconnected,
 #mpd.stopped {
     color: @foreground;
     border-bottom-color: transparent;
-    border-top-color: transparent; 
+    border-top-color: transparent;
+    animation: none;
 }
 
 #custom-weather {
     color: @weather-color;
     border-bottom-color: @weather-color;
     border-top-color: @weather-color; 
+    animation-delay: 1.25s;
 }
 
 #custom-playerctl {
     color: @playerctl-color;
-    border-bottom-color: @playerctl-color;
-    border-top-color: @playerctl-color; 
+    animation-delay: 0.85s;
 }
 
 #custom-playerctl.Playing {
     color: @cyan;
-    border-bottom-color: @cyan;
-    border-top-color: @cyan; 
 }
 
 #custom-playerctl.Paused {
     color: @orange;
-    border-bottom-color: @orange;
-    border-top-color: @orange; 
 }
 
 #clock {
     color: @clock-color;
-    border-bottom-color: @clock-color;
-    border-top-color: @clock-color;
+    animation-delay: 1.05s;
 }
 
 #cpu {
     color: @cpu-color;
-    border-bottom-color: @cpu-color;
-    border-top-color: @cpu-color; 
+    animation-delay: 2.25s;
 }
 
 #memory {
     color: @memory-color;
-    border-bottom-color: @memory-color;
-    border-top-color: @memory-color; 
+    animation-delay: 2.5s;
 }
 
 #temperature {
     color: @temperature-color;
-    border-bottom-color: @temperature-color;
-    border-top-color: @temperature-color; 
+    animation-delay: 3.0s;
 }
 
 #temperature.critical {
     color: @temperature-critical-color;
-    border-bottom-color: @temperature-critical-color;
-    border-top-color: @temperature-critical-color; 
 }
 
 #language {
     color: @language-color;
-    border-bottom-color: @language-color;
-    border-top-color: @language-color; 
+    animation-delay: 1.5s;
 }
 
 #battery {
     color: @battery-color;
-    border-bottom-color: @battery-color;
-    border-top-color: @battery-color; 
+    animation-delay: 3.75s;
 }
 
 #battery.charging, #battery.plugged {
     color: @battery-charging-color;
-    border-bottom-color: @battery-charging-color;
-    border-top-color: @battery-charging-color; 
 }
 
 #battery.warning:not(.charging) {
     color: @battery-warning-color;
-    border-bottom-color: @battery-warning-color;
-    border-top-color: @battery-warning-color; 
 }
 
 #battery.critical:not(.charging) {
     color: @battery-critical-color;
-    border-bottom-color: @battery-critical-color;
-    border-top-color: @battery-critical-color; 
 }
 
 #network {
     color: @network-color;
-    border-bottom-color: @network-color;
-    border-top-color: @network-color; 
+    animation-delay: 3.5s;
 }
 
 #network.disconnected {
     color: @network-disconnected-color;
-    border-bottom-color: @network-disconnected-color;
-    border-top-color: @network-disconnected-color; 
 }
 
 #pulseaudio {
     color: @pulseaudio-color;
-    border-bottom-color: @pulseaudio-color;
-    border-top-color: @pulseaudio-color; 
+    animation-delay: 1.75s;
 }
 
 #pulseaudio.muted {
     color: @pulseaudio-muted-color;
-    border-bottom-color: @pulseaudio-muted-color;
-    border-top-color: @pulseaudio-muted-color; 
 }
 
 #backlight {
     color: @backlight-color;
-    border-bottom-color: @backlight-color;
-    border-top-color: @backlight-color; 
+    animation-delay: 2.0s;
 }
 
 #disk {
     color: @disk-color;
-    border-bottom-color: @disk-color;
-    border-top-color: @disk-color; 
+    animation-delay: 2.75s;
 }
 
 #custom-uptime {
     color: @uptime-color;
-    border-bottom-color: @uptime-color;
-    border-top-color: @uptime-color; 
+    animation-delay: 3.25s;
 }
 
 #custom-updates {
     color: @updates-color;
-    border-bottom-color: @updates-color;
-    border-top-color: @updates-color; 
+    animation-delay: 3.85s;
 }
 
 #custom-quote {
     color: @quote-color;
-    border-bottom-color: @quote-color;
-    border-top-color: @quote-color; 
+    animation-delay: 0.75s;
 }
 
 #idle_inhibitor {
     color: @idle-inhibitor-color;
     border-bottom-color: transparent;
-    border-top-color: transparent; 
+    border-top-color: transparent;
+    animation: none;
 }
 
 #idle_inhibitor.activated {
     color: @idle-inhibitor-active-color;
-    border-bottom-color: @idle-inhibitor-active-color;
-    border-top-color: @idle-inhibitor-active-color; 
+    animation-delay: 1.4s;
 }
 
 #custom-power {
     color: @power-color;
-    border-bottom-color: @power-color;
-    border-top-color: @power-color;
+    animation-delay: 0s;
 }
 
 #tray {
     background-color: transparent;
     padding: 0 10px;
-    margin: 0 2px;
+    margin: 0 3px;
+    border-top-color: transparent;
+    border-bottom-color: transparent;
+    animation: none;
 }
 
 #tray > .passive {
@@ -379,6 +411,7 @@ window#waybar.empty #window {
 #tray > .needs-attention {
     -gtk-icon-effect: highlight;
     color: @red;
+    border-top-color: @red;
     border-bottom-color: @red;
 }
 
