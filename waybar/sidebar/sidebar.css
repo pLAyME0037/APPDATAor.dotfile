@@ -42,59 +42,64 @@ window.sidebar-root * {
     padding: 6px 10px 10px 10px;
 }
 
-.tui-header-bar {
-    background-color: transparent;
-    border-top: 2px solid var(--magenta);
-    border-bottom: 2px solid var(--magenta);
-    padding: 4px 2px;
-}
-
-.tui-brand {
-    color: var(--magenta);
-    font-weight: 700;
-}
-
 .tui-card {
     background-color: transparent;
-    padding: 4px 0px;
+    border-top: 2px solid var(--bg-light);
+    padding: 6px 0px 4px 0px;
 }
 
 .tui-card-title {
     color: var(--lavender);
     font-weight: 700;
-    border-bottom: 1px solid var(--bg-light);
-    padding-bottom: 2px;
     margin-bottom: 2px;
 }
 
-.tui-sec-tray {
-    color: var(--lavender);
-    border-bottom-color: var(--lavender);
+.tui-card.tui-sec-pwr {
+    border-top-color: var(--magenta);
 }
 
-.tui-sec-audio {
-    color: var(--pink);
-    border-bottom-color: var(--pink);
-}
-
-.tui-sec-net {
-    color: var(--skyblue);
-    border-bottom-color: var(--skyblue);
-}
-
-.tui-sec-bt {
-    color: var(--blue);
-    border-bottom-color: var(--blue);
-}
-
-.tui-sec-extra {
-    color: var(--orange);
-    border-bottom-color: var(--orange);
-}
-
-.tui-sec-pwr {
+.tui-sec-pwr .tui-card-title {
     color: var(--magenta);
-    border-bottom-color: var(--magenta);
+}
+
+.tui-card.tui-sec-audio {
+    border-top-color: var(--pink);
+}
+
+.tui-sec-audio .tui-card-title {
+    color: var(--pink);
+}
+
+.tui-card.tui-sec-wifi {
+    border-top-color: var(--skyblue);
+}
+
+.tui-sec-wifi .tui-card-title {
+    color: var(--skyblue);
+}
+
+.tui-card.tui-sec-bt {
+    border-top-color: var(--blue);
+}
+
+.tui-sec-bt .tui-card-title {
+    color: var(--blue);
+}
+
+.tui-card.tui-sec-tray {
+    border-top-color: var(--lavender);
+}
+
+.tui-sec-tray .tui-card-title {
+    color: var(--lavender);
+}
+
+.tui-card.tui-sec-extra {
+    border-top-color: var(--orange);
+}
+
+.tui-sec-extra .tui-card-title {
+    color: var(--orange);
 }
 
 .tui-subbox {

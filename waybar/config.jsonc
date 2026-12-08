@@ -21,7 +21,7 @@
         "temperature",
         "custom/uptime",
         "network",
-        "battery"
+        "battery",
     ],
 
     "hyprland/workspaces": {

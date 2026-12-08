@@ -36,7 +36,6 @@ struct AudioState {
     GtkWidget *play_btn;
     GtkWidget *wave_area;
 
-    gboolean active;
     GCancellable *mpris_cancel;
     GCancellable *art_cancel;
     GDBusConnection *session_bus;
@@ -59,7 +58,6 @@ struct AudioState {
     pa_context *pa_ctx;
     pa_stream *pa_stm;
     pthread_mutex_t pcm_lock;
-    volatile gint pa_active;
     volatile gint has_pcm_signal;
     volatile gint wave_sleeping;
     int silent_frames;
@@ -88,8 +86,9 @@ static AudioState *audio_ref(AudioState *st)
     return st;
 }
 
-static void audio_unref(AudioState *st)
+static void audio_unref(gpointer ptr)
 {
+    AudioState *st = (AudioState *)ptr;
     if (!st) {
         return;
     }
@@ -131,7 +130,7 @@ static void free_mpris_player(gpointer ptr)
 
 static char *extract_short_player_name(const char *bus_name)
 {
-    const char *p = bus_name + 23; /* strlen("org.mpris.MediaPlayer2.") */
+    const char *p = bus_name + 23;
     const char *dot = strchr(p, '.');
     size_t len = 0;
     if (dot) {
@@ -204,8 +203,7 @@ static void on_art_task_done(GObject *src, GAsyncResult *res, gpointer user_data
     AudioState *st = req->st;
     (void)g_task_propagate_boolean(G_TASK(res), NULL);
 
-    if (g_atomic_int_get(&st->app->alive) && st->active &&
-        req->gen == st->art_gen && req->data && req->len > 0) {
+    if (g_atomic_int_get(&st->app->alive) && req->gen == st->art_gen && req->data && req->len > 0) {
         GBytes *bytes = g_bytes_new_take(req->data, req->len);
         req->data = NULL;
         GError *err = NULL;
@@ -389,7 +387,7 @@ static void update_time_widgets(AudioState *st, MprisPlayer *p, gboolean force)
 static gboolean on_mpris_pos_tick(gpointer user_data)
 {
     AudioState *st = (AudioState *)user_data;
-    if (!g_atomic_int_get(&st->app->alive) || !st->active || !st->active_bus) {
+    if (!g_atomic_int_get(&st->app->alive) || !st->active_bus) {
         st->pos_timer_id = 0;
         return G_SOURCE_REMOVE;
     }
@@ -404,9 +402,10 @@ static gboolean on_mpris_pos_tick(gpointer user_data)
 
 static void sync_pos_timer(AudioState *st, MprisPlayer *p)
 {
-    gboolean need = (st->active && p && p->rank == 2);
+    gboolean need = (g_atomic_int_get(&st->app->alive) && p && p->rank == 2);
     if (need && st->pos_timer_id == 0) {
-        st->pos_timer_id = g_timeout_add(1000, on_mpris_pos_tick, st);
+        st->pos_timer_id = g_timeout_add_full(G_PRIORITY_DEFAULT, 1000, on_mpris_pos_tick,
+                                              audio_ref(st), audio_unref);
     } else if (!need && st->pos_timer_id != 0) {
         g_source_remove(st->pos_timer_id);
         st->pos_timer_id = 0;
@@ -478,10 +477,13 @@ static void render_mpris_ui(AudioState *st)
 static void mpris_apply_props_dict(MprisPlayer *p, GVariant *props, gboolean *need_pos_refresh)
 {
     const char *status = NULL;
+    int prev_rank = p->rank;
+    gboolean status_changed = FALSE;
     if (g_variant_lookup(props, "PlaybackStatus", "&s", &status)) {
         g_free(p->status);
         p->status = g_strdup(status);
         p->rank = status_to_rank(status);
+        status_changed = TRUE;
         *need_pos_refresh = TRUE;
     }
 
@@ -495,6 +497,17 @@ static void mpris_apply_props_dict(MprisPlayer *p, GVariant *props, gboolean *ne
         p->pos_us = extract_variant_i64(pos_v);
         p->pos_mono_us = g_get_monotonic_time();
         g_variant_unref(pos_v);
+    } else if (status_changed) {
+        gint64 now = g_get_monotonic_time();
+        if (prev_rank == 2 && p->rank != 2 && p->pos_mono_us > 0) {
+            gint64 dt = now - p->pos_mono_us;
+            if (dt > 0) {
+                p->pos_us += (gint64)((double)dt * p->rate);
+            }
+            p->pos_mono_us = 0;
+        } else if (p->rank == 2 && prev_rank != 2) {
+            p->pos_mono_us = now;
+        }
     }
 
     GVariant *meta = g_variant_lookup_value(props, "Metadata", G_VARIANT_TYPE("a{sv}"));
@@ -574,7 +587,7 @@ static void on_mpris_pos_ready(GObject *src, GAsyncResult *res, gpointer user_da
     GError *err = NULL;
     GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
     if (reply) {
-        if (g_atomic_int_get(&st->app->alive) && st->active) {
+        if (g_atomic_int_get(&st->app->alive)) {
             MprisPlayer *p = find_player_by_bus(st, ctx->bus_name);
             if (p) {
                 GVariant *val = NULL;
@@ -596,20 +609,19 @@ static void on_mpris_pos_ready(GObject *src, GAsyncResult *res, gpointer user_da
 
 static void fetch_mpris_position(AudioState *st, const char *bus_name)
 {
-    if (!st->session_bus || !st->active) {
+    if (!st->session_bus || !g_atomic_int_get(&st->app->alive)) {
         return;
     }
     MprisCallCtx *ctx = g_new0(MprisCallCtx, 1);
     ctx->st = audio_ref(st);
     ctx->bus_name = g_strdup(bus_name);
     g_dbus_connection_call(
-            st->session_bus, bus_name, "/org/mpris/MediaPlayer2",
-            "org.freedesktop.DBus.Properties", "Get",
-            g_variant_new("(ss)", "org.mpris.MediaPlayer2.Player", "Position"),
-            G_VARIANT_TYPE("(v)"),
-            G_DBUS_CALL_FLAGS_NONE, 1500, st->mpris_cancel,
-            on_mpris_pos_ready, ctx);
-    return;
+        st->session_bus, bus_name, "/org/mpris/MediaPlayer2",
+        "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", "org.mpris.MediaPlayer2.Player", "Position"),
+        G_VARIANT_TYPE("(v)"),
+        G_DBUS_CALL_FLAGS_NONE, 1500, st->mpris_cancel,
+        on_mpris_pos_ready, ctx);
 }
 
 static void on_mpris_get_all_ready(GObject *src, GAsyncResult *res, gpointer user_data)
@@ -619,7 +631,7 @@ static void on_mpris_get_all_ready(GObject *src, GAsyncResult *res, gpointer use
     GError *err = NULL;
     GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
     if (reply) {
-        if (g_atomic_int_get(&st->app->alive) && st->active) {
+        if (g_atomic_int_get(&st->app->alive)) {
             MprisPlayer *p = find_player_by_bus(st, ctx->bus_name);
             if (p) {
                 GVariant *dict = NULL;
@@ -639,7 +651,7 @@ static void on_mpris_get_all_ready(GObject *src, GAsyncResult *res, gpointer use
 
 static void fetch_mpris_all_props(AudioState *st, const char *bus_name)
 {
-    if (!st->session_bus || !st->active) {
+    if (!st->session_bus || !g_atomic_int_get(&st->app->alive)) {
         return;
     }
     MprisCallCtx *ctx = g_new0(MprisCallCtx, 1);
@@ -661,7 +673,7 @@ static void on_mpris_name_owner_ready(GObject *src, GAsyncResult *res, gpointer 
     GError *err = NULL;
     GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
     if (reply) {
-        if (g_atomic_int_get(&st->app->alive) && st->active) {
+        if (g_atomic_int_get(&st->app->alive)) {
             const char *owner = NULL;
             g_variant_get(reply, "(&s)", &owner);
             MprisPlayer *p = find_player_by_bus(st, ctx->bus_name);
@@ -716,7 +728,7 @@ static void on_mpris_noc_signal(GDBusConnection *conn, const char *sender, const
     (void)iface;
     (void)sig;
     AudioState *st = (AudioState *)user_data;
-    if (!g_atomic_int_get(&st->app->alive) || !st->active) {
+    if (!g_atomic_int_get(&st->app->alive)) {
         return;
     }
     const char *name = NULL;
@@ -748,7 +760,7 @@ static void on_mpris_props_signal(GDBusConnection *conn, const char *sender, con
     (void)iface;
     (void)sig;
     AudioState *st = (AudioState *)user_data;
-    if (!g_atomic_int_get(&st->app->alive) || !st->active || !sender) {
+    if (!g_atomic_int_get(&st->app->alive) || !sender) {
         return;
     }
     MprisPlayer *p = find_player_by_owner(st, sender);
@@ -784,7 +796,7 @@ static void on_mpris_seeked_signal(GDBusConnection *conn, const char *sender, co
     (void)iface;
     (void)sig;
     AudioState *st = (AudioState *)user_data;
-    if (!g_atomic_int_get(&st->app->alive) || !st->active || !sender) {
+    if (!g_atomic_int_get(&st->app->alive) || !sender) {
         return;
     }
     MprisPlayer *p = find_player_by_owner(st, sender);
@@ -806,7 +818,7 @@ static void on_mpris_list_names_ready(GObject *src, GAsyncResult *res, gpointer 
     GError *err = NULL;
     GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
     if (reply) {
-        if (g_atomic_int_get(&st->app->alive) && st->active) {
+        if (g_atomic_int_get(&st->app->alive)) {
             g_ptr_array_set_size(st->players, 0);
             GVariantIter *iter = NULL;
             const char *name = NULL;
@@ -827,9 +839,9 @@ static void on_mpris_list_names_ready(GObject *src, GAsyncResult *res, gpointer 
     } else if (err) {
         g_error_free(err);
     }
-
     audio_unref(st);
 }
+
 static void on_mpris_bus_ready(GObject *src, GAsyncResult *res, gpointer user_data)
 {
     (void)src;
@@ -837,12 +849,14 @@ static void on_mpris_bus_ready(GObject *src, GAsyncResult *res, gpointer user_da
     GError *err = NULL;
     GDBusConnection *bus = g_bus_get_finish(res, &err);
     if (!bus) {
-        if (err) { g_error_free(err); }
+        if (err) {
+            g_error_free(err);
+        }
         audio_unref(st);
         return;
     }
 
-    if (g_atomic_int_get(&st->app->alive) && st->active) {
+    if (g_atomic_int_get(&st->app->alive)) {
         if (!st->session_bus) {
             st->session_bus = bus;
         } else {
@@ -852,20 +866,23 @@ static void on_mpris_bus_ready(GObject *src, GAsyncResult *res, gpointer user_da
             st->noc_sig_id = g_dbus_connection_signal_subscribe(
                 st->session_bus, "org.freedesktop.DBus", "org.freedesktop.DBus",
                 "NameOwnerChanged", "/org/freedesktop/DBus", "org.mpris.MediaPlayer2",
-                G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_NAMESPACE, on_mpris_noc_signal, st, NULL);
+                G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_NAMESPACE,
+                on_mpris_noc_signal, audio_ref(st), audio_unref);
         }
         if (st->props_sig_id == 0) {
             st->props_sig_id = g_dbus_connection_signal_subscribe(
                 st->session_bus, NULL, "org.freedesktop.DBus.Properties",
                 "PropertiesChanged", "/org/mpris/MediaPlayer2",
                 "org.mpris.MediaPlayer2.Player",
-                G_DBUS_SIGNAL_FLAGS_NONE, on_mpris_props_signal, st, NULL);
+                G_DBUS_SIGNAL_FLAGS_NONE,
+                on_mpris_props_signal, audio_ref(st), audio_unref);
         }
         if (st->seeked_sig_id == 0) {
             st->seeked_sig_id = g_dbus_connection_signal_subscribe(
                 st->session_bus, NULL, "org.mpris.MediaPlayer2.Player",
                 "Seeked", "/org/mpris/MediaPlayer2", NULL,
-                G_DBUS_SIGNAL_FLAGS_NONE, on_mpris_seeked_signal, st, NULL);
+                G_DBUS_SIGNAL_FLAGS_NONE,
+                on_mpris_seeked_signal, audio_ref(st), audio_unref);
         }
         g_dbus_connection_call(
             st->session_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
@@ -876,73 +893,6 @@ static void on_mpris_bus_ready(GObject *src, GAsyncResult *res, gpointer user_da
         g_object_unref(bus);
     }
     audio_unref(st);
-}
-
-static void start_mpris_sync(AudioState *st)
-{
-    if (st->mpris_cancel) {
-        g_cancellable_cancel(st->mpris_cancel);
-        g_clear_object(&st->mpris_cancel);
-    }
-    st->mpris_cancel = g_cancellable_new();
-    if (st->session_bus) {
-        if (st->noc_sig_id == 0) {
-            st->noc_sig_id = g_dbus_connection_signal_subscribe(
-                st->session_bus, "org.freedesktop.DBus", "org.freedesktop.DBus",
-                "NameOwnerChanged", "/org/freedesktop/DBus", "org.mpris.MediaPlayer2",
-                G_DBUS_SIGNAL_FLAGS_MATCH_ARG0_NAMESPACE, on_mpris_noc_signal, st, NULL);
-        }
-        if (st->props_sig_id == 0) {
-            st->props_sig_id = g_dbus_connection_signal_subscribe(
-                st->session_bus, NULL, "org.freedesktop.DBus.Properties",
-                "PropertiesChanged", "/org/mpris/MediaPlayer2",
-                "org.mpris.MediaPlayer2.Player",
-                G_DBUS_SIGNAL_FLAGS_NONE, on_mpris_props_signal, st, NULL);
-        }
-        if (st->seeked_sig_id == 0) {
-            st->seeked_sig_id = g_dbus_connection_signal_subscribe(
-                st->session_bus, NULL, "org.mpris.MediaPlayer2.Player",
-                "Seeked", "/org/mpris/MediaPlayer2", NULL,
-                G_DBUS_SIGNAL_FLAGS_NONE, on_mpris_seeked_signal, st, NULL);
-        }
-        g_dbus_connection_call(
-            st->session_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-            "org.freedesktop.DBus", "ListNames", NULL, G_VARIANT_TYPE("(as)"),
-            G_DBUS_CALL_FLAGS_NONE, 1500, st->mpris_cancel,
-            on_mpris_list_names_ready, audio_ref(st));
-    } else {
-        g_bus_get(G_BUS_TYPE_SESSION, st->mpris_cancel, on_mpris_bus_ready, audio_ref(st));
-    }
-}
-
-static void stop_mpris_sync(AudioState *st)
-{
-    if (st->pos_timer_id != 0) {
-        g_source_remove(st->pos_timer_id);
-        st->pos_timer_id = 0;
-    }
-    if (st->mpris_cancel) {
-        g_cancellable_cancel(st->mpris_cancel);
-        g_clear_object(&st->mpris_cancel);
-    }
-    if (st->art_cancel) {
-        g_cancellable_cancel(st->art_cancel);
-        g_clear_object(&st->art_cancel);
-    }
-    if (st->session_bus) {
-        if (st->noc_sig_id != 0) {
-            g_dbus_connection_signal_unsubscribe(st->session_bus, st->noc_sig_id);
-            st->noc_sig_id = 0;
-        }
-        if (st->props_sig_id != 0) {
-            g_dbus_connection_signal_unsubscribe(st->session_bus, st->props_sig_id);
-            st->props_sig_id = 0;
-        }
-        if (st->seeked_sig_id != 0) {
-            g_dbus_connection_signal_unsubscribe(st->session_bus, st->seeked_sig_id);
-            st->seeked_sig_id = 0;
-        }
-    }
 }
 
 static void run_mpris_method(AudioState *st, const char *method)
@@ -985,9 +935,10 @@ static gboolean on_wave_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer u
 static gboolean on_wave_wake_main(gpointer user_data)
 {
     AudioState *st = (AudioState *)user_data;
-    if (g_atomic_int_get(&st->app->alive) && st->active && st->wave_area && st->tick_cb_id == 0) {
+    if (g_atomic_int_get(&st->app->alive) && st->wave_area && st->tick_cb_id == 0) {
         st->silent_frames = 0;
-        st->tick_cb_id = gtk_widget_add_tick_callback(st->wave_area, on_wave_tick, st, NULL);
+        st->tick_cb_id = gtk_widget_add_tick_callback(st->wave_area, on_wave_tick,
+                                                     audio_ref(st), audio_unref);
         gtk_widget_queue_draw(st->wave_area);
     }
     audio_unref(st);
@@ -1000,7 +951,7 @@ static void pa_stream_read_cb(pa_stream *s, size_t nbytes, void *userdata)
     AudioState *st = (AudioState *)userdata;
     const void *data = NULL;
     size_t len = 0;
-    gboolean active = (g_atomic_int_get(&st->pa_active) != 0);
+    gboolean alive = (g_atomic_int_get(&st->app->alive) != 0);
 
     while (pa_stream_readable_size(s) > 0) {
         if (pa_stream_peek(s, &data, &len) < 0) {
@@ -1009,7 +960,7 @@ static void pa_stream_read_cb(pa_stream *s, size_t nbytes, void *userdata)
         if (len == 0) {
             break;
         }
-        if (!active) {
+        if (!alive) {
             pa_stream_drop(s);
             continue;
         }
@@ -1070,9 +1021,8 @@ static void pa_stream_read_cb(pa_stream *s, size_t nbytes, void *userdata)
     }
 }
 
-static void connect_monitor_stream(AudioState *st, const char *sink_name)
-{
-    if (!st->pa_ctx || g_atomic_int_get(&st->pa_active) == 0) {
+static void connect_monitor_stream(AudioState *st, const char *sink_name) {
+    if (!st->pa_ctx || g_atomic_int_get(&st->app->alive) == 0) {
         return;
     }
 
@@ -1119,11 +1069,13 @@ static void connect_monitor_stream(AudioState *st, const char *sink_name)
     st->pa_stm = stm;
 }
 
-static void pa_server_info_cb(pa_context *c, const pa_server_info *info, void *userdata)
+static void pa_server_info_cb(pa_context *c,
+                              const pa_server_info *info,
+                              void *userdata)
 {
     (void)c;
     AudioState *st = (AudioState *)userdata;
-    if (g_atomic_int_get(&st->pa_active) == 0) {
+    if (g_atomic_int_get(&st->app->alive) == 0) {
         return;
     }
     if (info) {
@@ -1133,12 +1085,14 @@ static void pa_server_info_cb(pa_context *c, const pa_server_info *info, void *u
     }
 }
 
-static void pa_subscribe_cb(pa_context *c, pa_subscription_event_type_t t, uint32_t idx, void *userdata)
+static void pa_subscribe_cb(pa_context *c,
+                            pa_subscription_event_type_t t,
+                            uint32_t idx, void *userdata)
 {
     (void)idx;
     AudioState *st = (AudioState *)userdata;
     if ((t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_SERVER &&
-        g_atomic_int_get(&st->pa_active) != 0) {
+        g_atomic_int_get(&st->app->alive) != 0) {
         pa_operation *op = pa_context_get_server_info(c, pa_server_info_cb, st);
         if (op) {
             pa_operation_unref(op);
@@ -1148,19 +1102,16 @@ static void pa_subscribe_cb(pa_context *c, pa_subscription_event_type_t t, uint3
 
 static void start_pulse_capture(AudioState *st);
 
-static gboolean on_pa_retry_timeout(gpointer user_data)
-{
+static gboolean on_pa_retry_timeout(gpointer user_data) {
     AudioState *st = (AudioState *)user_data;
     st->pa_retry_id = 0;
-    if (g_atomic_int_get(&st->app->alive) && st->active) {
+    if (g_atomic_int_get(&st->app->alive)) {
         start_pulse_capture(st);
     }
-    audio_unref(st);
     return G_SOURCE_REMOVE;
 }
 
-static void teardown_pulse_mainloop(AudioState *st)
-{
+static void teardown_pulse_mainloop(AudioState *st) {
     if (!st->pa_ml) {
         return;
     }
@@ -1184,13 +1135,15 @@ static void teardown_pulse_mainloop(AudioState *st)
     st->pa_ml = NULL;
 }
 
-static gboolean on_pa_dead_main(gpointer user_data)
-{
+static gboolean on_pa_dead_main(gpointer user_data) {
     AudioState *st = (AudioState *)user_data;
     if (g_atomic_int_get(&st->app->alive)) {
         teardown_pulse_mainloop(st);
-        if (st->active && st->pa_retry_id == 0) {
-            st->pa_retry_id = g_timeout_add_seconds(2, on_pa_retry_timeout, audio_ref(st));
+        if (st->pa_retry_id == 0) {
+            st->pa_retry_id = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 2,
+                                                         on_pa_retry_timeout,
+                                                         audio_ref(st),
+                                                         audio_unref);
         }
     }
     audio_unref(st);
@@ -1207,7 +1160,7 @@ static void pa_context_state_cb(pa_context *c, void *userdata)
         if (sub_op) {
             pa_operation_unref(sub_op);
         }
-        if (g_atomic_int_get(&st->pa_active) != 0) {
+        if (g_atomic_int_get(&st->app->alive) != 0) {
             pa_operation *info_op = pa_context_get_server_info(c, pa_server_info_cb, st);
             if (info_op) {
                 pa_operation_unref(info_op);
@@ -1223,14 +1176,6 @@ static void pa_context_state_cb(pa_context *c, void *userdata)
 static void start_pulse_capture(AudioState *st)
 {
     if (st->pa_ml) {
-        pa_threaded_mainloop_lock(st->pa_ml);
-        if (st->pa_ctx && pa_context_get_state(st->pa_ctx) == PA_CONTEXT_READY && !st->pa_stm) {
-            pa_operation *op = pa_context_get_server_info(st->pa_ctx, pa_server_info_cb, st);
-            if (op) {
-                pa_operation_unref(op);
-            }
-        }
-        pa_threaded_mainloop_unlock(st->pa_ml);
         return;
     }
 
@@ -1259,31 +1204,11 @@ static void start_pulse_capture(AudioState *st)
     pa_threaded_mainloop_start(st->pa_ml);
 }
 
-static void stop_pulse_stream_only(AudioState *st)
-{
-    if (!st->pa_ml) {
-        return;
-    }
-
-    pa_threaded_mainloop_lock(st->pa_ml);
-    if (st->pa_stm) {
-        pa_stream_set_read_callback(st->pa_stm, NULL, NULL);
-        pa_stream_disconnect(st->pa_stm);
-        pa_stream_unref(st->pa_stm);
-        st->pa_stm = NULL;
-    }
-    pa_threaded_mainloop_unlock(st->pa_ml);
-
-    pthread_mutex_lock(&st->pcm_lock);
-    memset(st->pcm_ring, 0, sizeof(st->pcm_ring));
-    pthread_mutex_unlock(&st->pcm_lock);
-}
-
 static gboolean on_wave_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
 {
     (void)clock;
     AudioState *st = (AudioState *)user_data;
-    if (!st->active) {
+    if (!g_atomic_int_get(&st->app->alive)) {
         st->tick_cb_id = 0;
         return G_SOURCE_REMOVE;
     }
@@ -1325,7 +1250,9 @@ static void trace_smooth_curve_rev(cairo_t *cr, const double *xs, const double *
     cairo_line_to(cr, xs[0], ys[0]);
 }
 
-static void draw_waveform(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer user_data)
+static void draw_waveform(GtkDrawingArea *area, cairo_t *cr,
+                          int width, int height,
+                          gpointer user_data)
 {
     (void)area;
     AudioState *st = (AudioState *)user_data;
@@ -1424,12 +1351,11 @@ static void draw_waveform(GtkDrawingArea *area, cairo_t *cr, int width, int heig
         st->silent_frames++;
     } else {
         st->silent_frames = 0;
-        double norm_gain = 2.6;
-        if (st->peak_env > 0.12) {
-            norm_gain = 0.85 / st->peak_env;
-            if (norm_gain > 4.5) {
-                norm_gain = 4.5;
-            }
+        double norm_gain = 0.85 / st->peak_env;
+        if (norm_gain > 4.5) {
+            norm_gain = 4.5;
+        } else if (norm_gain < 0.85) {
+            norm_gain = 0.85;
         }
         for (int i = 0; i < WAVE_POINTS; i++) {
             double e = env_targets[i] * norm_gain;
@@ -1523,23 +1449,23 @@ static void draw_waveform(GtkDrawingArea *area, cairo_t *cr, int width, int heig
     cairo_stroke(cr);
 }
 
-AudioState *audio_module_create(AppState *app, GtkBox *container)
-{
+AudioState *audio_module_create(AppState *app, GtkBox *container) {
     AudioState *st = g_new0(AudioState, 1);
     g_atomic_int_set(&st->refcount, 1);
     st->app = app;
     st->players = g_ptr_array_new_with_free_func(free_mpris_player);
     st->last_pos_sec = -1;
     st->last_len_sec = -1;
+    st->mpris_cancel = g_cancellable_new();
     pthread_mutex_init(&st->pcm_lock, NULL);
 
     GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_add_css_class(card, "tui-card");
+    gtk_widget_add_css_class(card, "tui-sec-audio");
 
     GtkWidget *hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget *hdr_title = gtk_label_new("[ MUSIC ]");
     gtk_widget_add_css_class(hdr_title, "tui-card-title");
-    gtk_widget_add_css_class(hdr_title, "tui-sec-audio");
     gtk_widget_set_hexpand(hdr_title, TRUE);
     gtk_label_set_xalign(GTK_LABEL(hdr_title), 0.0f);
 
@@ -1625,58 +1551,50 @@ AudioState *audio_module_create(AppState *app, GtkBox *container)
     gtk_box_append(GTK_BOX(card), wave_wrap);
 
     gtk_box_append(container, card);
+
+    start_pulse_capture(st);
+    st->tick_cb_id = gtk_widget_add_tick_callback(st->wave_area, on_wave_tick,
+                                                 audio_ref(st), audio_unref);
+    g_bus_get(G_BUS_TYPE_SESSION, st->mpris_cancel, on_mpris_bus_ready, audio_ref(st));
     return st;
 }
 
-void audio_module_set_active(AudioState *st, gboolean active)
-{
-    if (!st || st->active == active) {
-        return;
-    }
+void audio_module_destroy(AudioState *st) {
+    if (!st) { return; }
 
-    st->active = active;
-    g_atomic_int_set(&st->pa_active, active);
-    if (active) {
-        g_atomic_int_set(&st->wave_sleeping, 0);
-        st->silent_frames = 0;
-        start_pulse_capture(st);
-        if (st->tick_cb_id == 0) {
-            st->tick_cb_id = gtk_widget_add_tick_callback(st->wave_area, on_wave_tick, st, NULL);
-        }
-        start_mpris_sync(st);
-    } else {
-        if (st->pa_retry_id != 0) {
-            g_source_remove(st->pa_retry_id);
-            st->pa_retry_id = 0;
-        }
-        if (st->tick_cb_id != 0) {
-            gtk_widget_remove_tick_callback(st->wave_area, st->tick_cb_id);
-            st->tick_cb_id = 0;
-        }
-        stop_pulse_stream_only(st);
-        stop_mpris_sync(st);
-    }
-}
-
-void audio_module_destroy(AudioState *st)
-{
-    if (!st) {
-        return;
-    }
-
-    st->active = FALSE;
-    g_atomic_int_set(&st->pa_active, 0);
     if (st->pa_retry_id != 0) {
         g_source_remove(st->pa_retry_id);
         st->pa_retry_id = 0;
+    }
+    if (st->pos_timer_id != 0) {
+        g_source_remove(st->pos_timer_id);
+        st->pos_timer_id = 0;
     }
     if (st->tick_cb_id != 0 && st->wave_area) {
         gtk_widget_remove_tick_callback(st->wave_area, st->tick_cb_id);
         st->tick_cb_id = 0;
     }
-    stop_mpris_sync(st);
+    if (st->mpris_cancel) {
+        g_cancellable_cancel(st->mpris_cancel);
+    }
+    if (st->art_cancel) {
+        g_cancellable_cancel(st->art_cancel);
+    }
+    if (st->session_bus) {
+        if (st->noc_sig_id != 0) {
+            g_dbus_connection_signal_unsubscribe(st->session_bus, st->noc_sig_id);
+            st->noc_sig_id = 0;
+        }
+        if (st->props_sig_id != 0) {
+            g_dbus_connection_signal_unsubscribe(st->session_bus, st->props_sig_id);
+            st->props_sig_id = 0;
+        }
+        if (st->seeked_sig_id != 0) {
+            g_dbus_connection_signal_unsubscribe(st->session_bus, st->seeked_sig_id);
+            st->seeked_sig_id = 0;
+        }
+    }
 
     teardown_pulse_mainloop(st);
     audio_unref(st);
 }
-

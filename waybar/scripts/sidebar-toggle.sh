@@ -5,7 +5,20 @@ set -u
 sidebar_dir="$HOME/.config/waybar/sidebar"
 sidebar_bin="$HOME/.config/waybar/bin/waybar-sidebar"
 
-if [[ ! -x "$sidebar_bin" ]]; then
+check_need_build() {
+    if [[ ! -x "$sidebar_bin" ]]; then
+        return 0
+    fi
+    local src
+    for src in "$sidebar_dir"/*.c "$sidebar_dir"/sidebar.h "$sidebar_dir"/Makefile; do
+        if [[ -e "$src" && "$src" -nt "$sidebar_bin" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if check_need_build; then
     missing=()
     for tool in make gcc pkg-config; do
         if ! command -v "$tool" >/dev/null 2>&1; then
@@ -28,23 +41,19 @@ if [[ ! -x "$sidebar_bin" ]]; then
         exit 1
     fi
 
-    lock_dir="${XDG_RUNTIME_DIR:-/tmp}/waybar-sidebar-build.lock"
-    while ! mkdir "$lock_dir" 2>/dev/null; do
-        if [[ -x "$sidebar_bin" ]]; then
-            break
-        fi
-        sleep 0.1
-    done
-
-    if [[ ! -x "$sidebar_bin" ]]; then
-        trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
+    lock_file="${XDG_RUNTIME_DIR:-/tmp}/waybar-sidebar-build.lock"
+    exec 9>"$lock_file"
+    if command -v flock >/dev/null 2>&1; then
+        flock 9
+    fi
+    if check_need_build; then
         if ! make -C "$sidebar_dir"; then
+            exec 9>&-
             printf 'Failed to build %s\n' "$sidebar_bin" >&2
             exit 1
         fi
-        rmdir "$lock_dir" 2>/dev/null || true
-        trap - EXIT
     fi
+    exec 9>&-
 fi
 
 nohup "$sidebar_bin" --toggle >/dev/null 2>&1 &

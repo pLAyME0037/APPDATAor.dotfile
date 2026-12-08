@@ -4,46 +4,60 @@
 #include <gio/gio.h>
 #include <gtk/gtk.h>
 #include <gtk4-layer-shell.h>
+#include <stddef.h>
 
 #define SIDEBAR_WIDTH 440
 #define WAVE_POINTS 96
 #define PCM_RING_SIZE 1024
 
+typedef struct PowerState PowerState;
 typedef struct AudioState AudioState;
-typedef struct NetBtState NetBtState;
-typedef struct TrayWidgetsState TrayWidgetsState;
+typedef struct WifiState WifiState;
+typedef struct BtState BtState;
+typedef struct TrayState TrayState;
+typedef struct ExtraState ExtraState;
 
 typedef struct {
-    volatile gint alive;
+    volatile        gint alive;
     GtkApplication *gtk_app;
-    GtkWindow *window;
-    gboolean visible;
-    guint slow_timer_id;
-    GMutex curl_lock;
-    GCond curl_cond;
-    gint curl_active;
-    AudioState *audio;
-    NetBtState *net_bt;
-    TrayWidgetsState *tray_widgets;
+    GtkWindow      *window;
+    gboolean        opened;
+    guint           slow_timer_id;
+    GMutex          curl_lock;
+    GCond           curl_cond;
+    gint            curl_active;
+    PowerState     *power;
+    AudioState     *audio;
+    WifiState      *wifi;
+    BtState        *bt;
+    TrayState      *tray;
+    ExtraState     *extra;
 } AppState;
 
+PowerState *power_module_create(AppState *app, GtkBox *container);
+void power_module_destroy(PowerState *st);
+
 AudioState *audio_module_create(AppState *app, GtkBox *container);
-void audio_module_set_active(AudioState *st, gboolean active);
 void audio_module_destroy(AudioState *st);
 
-NetBtState *net_bt_module_create(AppState *app, GtkBox *container);
+WifiState *wifi_module_create(AppState *app, GtkBox *container);
+void wifi_module_refresh(WifiState *st);
+void wifi_module_destroy(WifiState *st);
 
-void net_bt_module_set_active(NetBtState *st, gboolean active);
-void net_bt_module_refresh(NetBtState *st);
-void net_bt_module_destroy(NetBtState *st);
+BtState *bt_module_create(AppState *app, GtkBox *container);
+void bt_module_refresh(BtState *st);
+void bt_module_destroy(BtState *st);
 
-TrayWidgetsState *tray_widgets_create(AppState *app, GtkBox *top_container, GtkBox *bottom_container);
-void tray_widgets_set_active(TrayWidgetsState *st, gboolean active);
-void tray_widgets_refresh_slow(TrayWidgetsState *st);
-void tray_widgets_destroy(TrayWidgetsState *st);
+TrayState *tray_module_create(AppState *app, GtkBox *container);
+void tray_module_destroy(TrayState *st);
 
-void ui_box_clear(GtkBox *box);
+ExtraState *extra_module_create(AppState *app, GtkBox *container);
+void extra_module_refresh(ExtraState *st);
+void extra_module_destroy(ExtraState *st);
+
 void ui_set_label_class(GtkWidget *w, const char *active_cls, const char *inactive_cls, gboolean on);
+void utf8_copy_valid(char *dst, size_t cap, const char *src);
+void strip_ansi(char *s);
 char *http_fetch_bytes(AppState *app, const char *url, gsize max_bytes, long timeout_sec,
                        GCancellable *cancel, gsize *out_len, char **out_err);
 

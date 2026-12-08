@@ -116,10 +116,11 @@ char *http_fetch_bytes(AppState *app, const char *url, gsize max_bytes, long tim
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 3L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_sec);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 4L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)max_bytes);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "waybar-sidebar/1.0");
@@ -145,6 +146,8 @@ char *http_fetch_bytes(AppState *app, const char *url, gsize max_bytes, long tim
         if (out_err) {
             if (res != CURLE_OK) {
                 *out_err = g_strdup(curl_easy_strerror(res));
+            } else if (code >= 200 && code < 400) {
+                *out_err = g_strdup("empty response");
             } else {
                 *out_err = g_strdup_printf("HTTP %ld", code);
             }
@@ -157,16 +160,6 @@ char *http_fetch_bytes(AppState *app, const char *url, gsize max_bytes, long tim
         *out_len = buf.size;
     }
     return buf.data;
-}
-
-void ui_box_clear(GtkBox *box)
-{
-    GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(box));
-    while (child) {
-        GtkWidget *next = gtk_widget_get_next_sibling(child);
-        gtk_box_remove(box, child);
-        child = next;
-    }
 }
 
 void ui_set_label_class(GtkWidget *w, const char *active_cls, const char *inactive_cls, gboolean on)
@@ -188,55 +181,87 @@ void ui_set_label_class(GtkWidget *w, const char *active_cls, const char *inacti
     }
 }
 
-static gboolean on_slow_tick(gpointer user_data)
-{
+void utf8_copy_valid(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) {
+        return;
+    }
+    if (!src || src[0] == '\0') {
+        dst[0] = '\0';
+        return;
+    }
+
+    char *owned = NULL;
+    const char *valid_src = src;
+    if (!g_utf8_validate(src, -1, NULL)) {
+        owned = g_utf8_make_valid(src, -1);
+        valid_src = owned;
+    }
+
+    size_t slen = strlen(valid_src);
+    if (slen < cap) {
+        memcpy(dst, valid_src, slen + 1);
+    } else {
+        memcpy(dst, valid_src, cap - 1);
+        dst[cap - 1] = '\0';
+        const char *end = NULL;
+        if (!g_utf8_validate(dst, -1, &end) && end) {
+            dst[end - dst] = '\0';
+        }
+    }
+    g_free(owned);
+}
+
+void strip_ansi(char *s) {
+    if (!s) {
+        return;
+    }
+    char *rd = s;
+    char *wr = s;
+    while (*rd) {
+        if ((unsigned char)*rd == 0x1B && rd[1] == '[') {
+            rd += 2;
+            while (*rd && !(*rd >= '@' && *rd <= '~')) {
+                rd++;
+            }
+            if (*rd) {
+                rd++;
+            }
+        } else {
+            *wr++ = *rd++;
+        }
+    }
+    *wr = '\0';
+}
+
+static gboolean on_slow_tick(gpointer user_data) {
     AppState *app = (AppState *)user_data;
-    if (!g_atomic_int_get(&app->alive) || !app->visible) {
+    if (!app) {
+        return G_SOURCE_REMOVE;
+    }
+    if (!g_atomic_int_get(&app->alive)) {
         app->slow_timer_id = 0;
         return G_SOURCE_REMOVE;
     }
 
-    tray_widgets_refresh_slow(app->tray_widgets);
-
-    net_bt_module_refresh(app->net_bt);
+    extra_module_refresh(app->extra);
+    wifi_module_refresh(app->wifi);
+    bt_module_refresh(app->bt);
     return G_SOURCE_CONTINUE;
 }
 
-static void set_sidebar_visible(AppState *app, gboolean show)
-{
-    if (!app->window) {
+static void quit_sidebar(AppState *app) {
+    if (!app) {
         return;
     }
-
-    if (!show && !app->visible) {
-        gtk_widget_set_visible(GTK_WIDGET(app->window), FALSE);
-        return;
-    }
-
-    app->visible = show;
-    gtk_widget_set_visible(GTK_WIDGET(app->window), show);
-    audio_module_set_active(app->audio, show);
-    net_bt_module_set_active(app->net_bt, show);
-    tray_widgets_set_active(app->tray_widgets, show);
-
-    if (show) {
-        gtk_window_present(app->window);
-        if (app->slow_timer_id == 0) {
-            app->slow_timer_id = g_timeout_add_seconds(1800, on_slow_tick, app);
-        }
-    } else {
-        if (app->slow_timer_id != 0) {
-            g_source_remove(app->slow_timer_id);
-            app->slow_timer_id = 0;
-        }
+    g_atomic_int_set(&app->alive, 0);
+    if (app->gtk_app) {
+        g_application_quit(G_APPLICATION(app->gtk_app));
     }
 }
 
-static gboolean on_close_request(GtkWindow *win, gpointer user_data)
-{
+static gboolean on_close_request(GtkWindow *win, gpointer user_data) {
     (void)win;
-    AppState *app = (AppState *)user_data;
-    set_sidebar_visible(app, FALSE);
+    quit_sidebar((AppState *)user_data);
     return TRUE;
 }
 
@@ -248,16 +273,10 @@ static gboolean on_key_pressed(GtkEventControllerKey *ctrl, guint keyval, guint 
     AppState *app = (AppState *)user_data;
 
     if (keyval == GDK_KEY_Escape) {
-        set_sidebar_visible(app, FALSE);
+        quit_sidebar(app);
         return TRUE;
     }
     return FALSE;
-}
-
-static void on_close_clicked(GtkButton *btn, gpointer user_data)
-{
-    (void)btn;
-    set_sidebar_visible((AppState *)user_data, FALSE);
 }
 
 static void load_sidebar_css(void)
@@ -314,54 +333,43 @@ static void build_sidebar_window(AppState *app)
     GtkWidget *main_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(main_box, "tui-main-box");
 
-    GtkWidget *hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_add_css_class(hdr, "tui-header-bar");
-    GtkWidget *brand = gtk_label_new("  [ CONTROL | PANEL ]");
-    gtk_widget_add_css_class(brand, "tui-brand");
-    gtk_widget_set_hexpand(brand, TRUE);
-    gtk_label_set_xalign(GTK_LABEL(brand), 0.0f);
-    GtkWidget *close_btn = gtk_button_new_with_label("[X]");
-    gtk_widget_add_css_class(close_btn, "tui-btn");
-    gtk_widget_add_css_class(close_btn, "tui-btn-danger");
-    g_signal_connect(close_btn, "clicked", G_CALLBACK(on_close_clicked), app);
-    gtk_box_append(GTK_BOX(hdr), brand);
-    gtk_box_append(GTK_BOX(hdr), close_btn);
-    gtk_box_append(GTK_BOX(main_box), hdr);
-
-    GtkWidget *tray_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget *audio_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget *net_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    GtkWidget *bottom_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-
-    gtk_box_append(GTK_BOX(main_box), tray_box);
+    GtkWidget *power_box  = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *audio_box  = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *wifi_box  = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *bt_box    = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *tray_box  = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *extra_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+ 
+    gtk_box_append(GTK_BOX(main_box), power_box);
     gtk_box_append(GTK_BOX(main_box), audio_box);
-    gtk_box_append(GTK_BOX(main_box), net_box);
-    gtk_box_append(GTK_BOX(main_box), bottom_box);
+    gtk_box_append(GTK_BOX(main_box), wifi_box);
+    gtk_box_append(GTK_BOX(main_box), bt_box);
+    gtk_box_append(GTK_BOX(main_box), tray_box);
+    gtk_box_append(GTK_BOX(main_box), extra_box);
 
-    app->tray_widgets = tray_widgets_create(app, GTK_BOX(tray_box), GTK_BOX(bottom_box));
+    app->power = power_module_create(app, GTK_BOX(power_box));
     app->audio = audio_module_create(app, GTK_BOX(audio_box));
-    app->net_bt = net_bt_module_create(app, GTK_BOX(net_box));
+    app->wifi  = wifi_module_create(app, GTK_BOX(wifi_box));
+    app->bt    = bt_module_create(app, GTK_BOX(bt_box));
+    app->tray  = tray_module_create(app, GTK_BOX(tray_box));
+    app->extra = extra_module_create(app, GTK_BOX(extra_box));
 
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), main_box);
     gtk_window_set_child(app->window, scroll);
 }
 
-static gboolean on_unix_signal(gpointer user_data)
-{
-    AppState *app = (AppState *)user_data;
-    g_atomic_int_set(&app->alive, 0);
-    g_application_quit(G_APPLICATION(app->gtk_app));
+static gboolean on_unix_signal(gpointer user_data) {
+    quit_sidebar((AppState *)user_data);
     return G_SOURCE_REMOVE;
 }
 
-static void on_app_startup(GApplication *gapp, gpointer user_data)
-{
+static void on_app_startup(GApplication *gapp, gpointer user_data) {
     (void)gapp;
     AppState *app = (AppState *)user_data;
-    g_application_hold(G_APPLICATION(app->gtk_app));
     g_unix_signal_add(SIGTERM, on_unix_signal, app);
     g_unix_signal_add(SIGINT, on_unix_signal, app);
     build_sidebar_window(app);
+    app->slow_timer_id = g_timeout_add_seconds(1800, on_slow_tick, app);
 }
 
 static int on_command_line(GApplication *gapp, GApplicationCommandLine *cmdline, gpointer user_data)
@@ -371,33 +379,29 @@ static int on_command_line(GApplication *gapp, GApplicationCommandLine *cmdline,
     int argc = 0;
     char **argv = g_application_command_line_get_arguments(cmdline, &argc);
 
-    gboolean daemon_only = FALSE;
     gboolean do_toggle = FALSE;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--daemon") == 0) {
-            daemon_only = TRUE;
-        } else if (strcmp(argv[i], "--toggle") == 0) {
+        if (strcmp(argv[i], "--toggle") == 0) {
             do_toggle = TRUE;
         }
     }
     g_strfreev(argv);
 
-    if (daemon_only && !app->visible) {
-        set_sidebar_visible(app, FALSE);
+    if (do_toggle && app->opened) {
+        quit_sidebar(app);
         return 0;
     }
 
-    if (do_toggle) {
-        set_sidebar_visible(app, !app->visible);
-        return 0;
+    app->opened = TRUE;
+    if (app->window) {
+        gtk_widget_set_visible(GTK_WIDGET(app->window), TRUE);
+        gtk_window_present(app->window);
     }
 
-    set_sidebar_visible(app, TRUE);
     return 0;
 }
 
-static void on_app_shutdown(GApplication *gapp, gpointer user_data)
-{
+static void on_app_shutdown(GApplication *gapp, gpointer user_data) {
     (void)gapp;
     AppState *app = (AppState *)user_data;
     g_atomic_int_set(&app->alive, 0);
@@ -407,12 +411,18 @@ static void on_app_shutdown(GApplication *gapp, gpointer user_data)
         app->slow_timer_id = 0;
     }
 
+    power_module_destroy(app->power);
+    app->power = NULL;
     audio_module_destroy(app->audio);
     app->audio = NULL;
-    net_bt_module_destroy(app->net_bt);
-    app->net_bt = NULL;
-    tray_widgets_destroy(app->tray_widgets);
-    app->tray_widgets = NULL;
+    wifi_module_destroy(app->wifi);
+    app->wifi = NULL;
+    bt_module_destroy(app->bt);
+    app->bt = NULL;
+    tray_module_destroy(app->tray);
+    app->tray = NULL;
+    extra_module_destroy(app->extra);
+    app->extra = NULL;
 }
 
 int main(int argc, char **argv)
@@ -435,9 +445,11 @@ int main(int argc, char **argv)
 
 
     gint64 deadline = g_get_monotonic_time() + 3000000LL;
+    gboolean curl_idle = TRUE;
     g_mutex_lock(&app.curl_lock);
     while (app.curl_active > 0) {
         if (!g_cond_wait_until(&app.curl_cond, &app.curl_lock, deadline)) {
+            curl_idle = FALSE;
             break;
         }
     }
@@ -445,6 +457,8 @@ int main(int argc, char **argv)
     g_cond_clear(&app.curl_cond);
     g_mutex_clear(&app.curl_lock);
 
-    curl_global_cleanup();
+    if (curl_idle) {
+        curl_global_cleanup();
+    }
     return status;
 }
