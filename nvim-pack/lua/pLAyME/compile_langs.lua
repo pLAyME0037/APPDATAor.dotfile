@@ -183,7 +183,7 @@ local function compile()
         cmd = perf_fn .. string.format(
             "mkdir -p %s && ghc -dynamic -outputdir %s -o %s %s; _rc=$?; _perf 'compilation'; if [ $_rc -eq 0 ]; then %s; _rc=$?; _perf 'run'; fi; exit $_rc",
             hs_out_dir, hs_out_dir, hs_bin, s_filename, hs_bin)
-    elseif ft == "sh" then
+    elseif ft == "sh" or ft == "bash" then
         if vim.fn.executable(file) == 1 then
             cmd = perf_fn .. string.format("%s; _rc=$?; _perf 'run'; exit $_rc", vim.fn.shellescape("./" .. filename))
         else

@@ -37,6 +37,7 @@ struct WifiState {
     char pending_ssid[128];
     char pending_bssid[18];
     GCancellable *wifi_cancel;
+    GCancellable *bus_cancel;
 
     GtkWidget *nm_btn;
     GtkWidget *iwd_btn;
@@ -67,6 +68,7 @@ static void wifi_unref(gpointer ptr)
     }
     if (g_atomic_int_dec_and_test(&st->refcount)) {
         g_clear_object(&st->wifi_cancel);
+        g_clear_object(&st->bus_cancel);
         g_clear_object(&st->sys_bus);
         g_free(st);
     }
@@ -1452,6 +1454,7 @@ static void on_hotspot_toggle_clicked(GtkButton *b, gpointer d)
         gtk_label_set_text(GTK_LABEL(st->wifi_status_lbl), "System D-Bus connecting, retry");
         ui_set_label_class(st->wifi_status_lbl, "tui-err", "tui-ok", TRUE);
         g_bus_get(G_BUS_TYPE_SYSTEM, st->wifi_cancel, on_wifi_sys_bus_ready, wifi_ref(st));
+        g_bus_get(G_BUS_TYPE_SYSTEM, st->bus_cancel, on_wifi_sys_bus_ready, wifi_ref(st));
         return;
     }
 
@@ -1550,6 +1553,7 @@ WifiState *wifi_module_create(AppState *app, GtkBox *container)
     st->app = app;
     st->backend = WIFI_BACKEND_NMCLI;
     st->wifi_cancel = g_cancellable_new();
+    st->bus_cancel = g_cancellable_new();
 
     GtkWidget *net_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_add_css_class(net_card, "tui-card");
@@ -1664,13 +1668,16 @@ WifiState *wifi_module_create(AppState *app, GtkBox *container)
     gtk_box_append(GTK_BOX(net_card), hs_box);
     gtk_box_append(container, net_card);
 
+    g_bus_get(G_BUS_TYPE_SYSTEM, st->bus_cancel, on_wifi_sys_bus_ready, wifi_ref(st));
+
     const char *nm_chk[] = {"nmcli", "-t", "-f", "RUNNING", "general", NULL};
     GSubprocess *proc = g_subprocess_newv(nm_chk, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
     if (proc) {
-        g_subprocess_communicate_utf8_async(proc, NULL, st->wifi_cancel, on_detect_nm_done, wifi_ref(st));
+        g_subprocess_communicate_utf8_async(proc, NULL, st->bus_cancel, on_detect_nm_done, wifi_ref(st));
+        wifi_refresh_list(st, FALSE);
+    } else {
+        switch_wifi_backend(st, WIFI_BACKEND_IWD);
     }
-    g_bus_get(G_BUS_TYPE_SYSTEM, st->wifi_cancel, on_wifi_sys_bus_ready, wifi_ref(st));
-    wifi_refresh_list(st, FALSE);
     return st;
 }
 
@@ -1681,11 +1688,8 @@ void wifi_module_refresh(WifiState *st)
 
 void wifi_module_destroy(WifiState *st)
 {
-    if (!st) {
-        return;
-    }
-    if (st->wifi_cancel) {
-        g_cancellable_cancel(st->wifi_cancel);
-    }
+    if (!st) { return; }
+    if (st->wifi_cancel) { g_cancellable_cancel(st->wifi_cancel); }
+    if (st->bus_cancel) { g_cancellable_cancel(st->bus_cancel); }
     wifi_unref(st);
 }

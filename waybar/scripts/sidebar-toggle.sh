@@ -2,15 +2,16 @@
 
 set -u
 
-sidebar_dir="$HOME/.config/waybar/sidebar"
-sidebar_bin="$HOME/.config/waybar/bin/waybar-sidebar"
+waybar_dir="$HOME/.config/waybar"
+sidebar_dir="$waybar_dir/sidebar"
+sidebar_bin="$waybar_dir/bin/waybar-sidebar"
 
 check_need_build() {
     if [[ ! -x "$sidebar_bin" ]]; then
         return 0
     fi
     local src
-    for src in "$sidebar_dir"/*.c "$sidebar_dir"/sidebar.h "$sidebar_dir"/Makefile; do
+    for src in "$sidebar_dir"/*.c "$sidebar_dir"/sidebar.h "$waybar_dir"/Makefile; do
         if [[ -e "$src" && "$src" -nt "$sidebar_bin" ]]; then
             return 0
         fi
@@ -41,7 +42,12 @@ if check_need_build; then
         exit 1
     fi
 
-    lock_file="${XDG_RUNTIME_DIR:-/tmp}/waybar-sidebar-build.lock"
+    lock_dir="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}"
+    if ! mkdir -p "$lock_dir"; then
+        printf 'Failed to create lock directory %s\n' "$lock_dir" >&2
+        exit 1
+    fi
+    lock_file="$lock_dir/waybar-sidebar-build.lock"
     exec 9>"$lock_file"
     if command -v flock >/dev/null 2>&1; then
         flock 9

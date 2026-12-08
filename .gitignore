@@ -1,5 +1,8 @@
 # don't steal my api
 
+colibri-agent/SKILL/
+colibri-agent/__pycache__/
+colibri-agent/workspace/*
 tmux/plugins
 emacs/elpaca
 emacs/config.el
