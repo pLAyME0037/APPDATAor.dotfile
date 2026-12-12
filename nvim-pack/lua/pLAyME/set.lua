@@ -28,12 +28,21 @@ vim.opt.showbreak = "↳ "
 vim.opt.swapfile = false
 vim.opt.backup = false
 vim.opt.undofile = true
-vim.opt.undodir = os.getenv("HOME") .. "/.nvim/undodir" -- for Unix
+do
+    local home = vim.env.HOME
+    if home == nil or home == "" then
+        home = vim.fn.expand("~")
+    end
+    local undo_dir = home .. "/.nvim/undodir" -- for Unix
+    if vim.fn.isdirectory(undo_dir) == 0 then
+        vim.fn.mkdir(undo_dir, "p")
+    end
+    vim.opt.undodir = undo_dir
+end
 -- vim.opt.undodir = vim.fn.stdpath("data") .. "/undodir" -- for Windows
 vim.g.sqlite_clib_path = "/usr/lib/x86_64-linux-gnu/libsqlite3.so"
 vim.opt.clipboard = "unnamedplus"
 
-vim.opt.incsearch = true
 vim.opt.inccommand = "split"
 vim.opt.ignorecase = true
 vim.opt.smartcase = true
@@ -58,7 +67,6 @@ vim.opt.colorcolumn = "80"
 
 vim.opt.completeopt = "menuone,noselect,fuzzy,nosort"
 vim.opt.shortmess:append("c")
-vim.opt.clipboard:append("unnamedplus")
 vim.opt.mouse = "a"
 vim.g.editorconfig = true
 

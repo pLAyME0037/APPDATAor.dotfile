@@ -163,14 +163,21 @@ local patterns = {
             "^%s*let%s+([%w_]+)%s*=%s*([%w_]+)%s*=>",
             "^%s*class%s+([%w_]+)",
         }
-    }
+    },
+    sh = {
+        definition = {
+            "^%s*function%s+([%w_%.%-]+)%s*%(%s*%)%s*{?",
+            "^%s*function%s+([%w_%.%-]+)%s*{",
+            "^%s*([%w_%.%-]+)%s*%(%s*%)%s*{",
+        },
+    },
 }
 
 patterns.java       = patterns.c
 patterns.cs         = patterns.c
 patterns.dart       = patterns.c
 patterns.typescript = patterns.javascript
-patterns.sh         = patterns.javascript
+patterns.bash       = patterns.sh
 
 local scope_patterns = {
     lua = {},
@@ -184,6 +191,7 @@ local scope_patterns = {
         "^%s*interface%s+([%w_]+)"
     },
     sh = {},
+    bash = {},
     python = { "^%s*class%s+([%w_]+)" },
     go = { "^%s*type%s+([%w_]+)%s+struct" },
     rust = {
@@ -234,7 +242,8 @@ comment_chars.go         = comment_chars.c
 comment_chars.rust       = comment_chars.c
 comment_chars.javascript = comment_chars.c
 comment_chars.typescript = comment_chars.c
-comment_chars.sh         = comment_chars.python
+comment_chars.sh         = { single = "#", }
+comment_chars.bash       = comment_chars.sh
 
 local reserve_words = {
     ["if"]=true,        ["while"]=true,     ["for"]=true,

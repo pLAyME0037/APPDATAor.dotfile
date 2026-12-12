@@ -124,8 +124,8 @@ local function compile()
         end
     elseif ft == "cs" then
         cmd = perf_fn .. string.format(
-            "dotnet run --project %s; _rc=$?; if [ $_rc -ne 0 ]; then csc %s; _rc=$?; _perf 'compilation'; if [ $_rc -eq 0 ]; then mono %s; _rc=$?; _perf 'run'; fi; else _perf 'run'; fi; exit $_rc",
-            s_dir, s_file, vim.fn.shellescape(target .. ".exe"))
+            "csc %s; _rc=$?; _perf 'compilation'; if [ $_rc -eq 0 ]; then mono %s; _rc=$?; _perf 'run'; fi; exit $_rc",
+            s_file, vim.fn.shellescape(target .. ".exe"))
     elseif ft == "python" then
         cmd = perf_fn .. string.format("python3 %s; _rc=$?; _perf 'run'; exit $_rc", s_file)
     elseif ft == "php" then
@@ -295,32 +295,35 @@ vim.keymap.set("n", "<leader>r", compile, { desc = "Clean Build and run" })
 
 local function goto_error_line()
     local raw = vim.api.nvim_get_current_line()
-    local err = raw:gsub("\x1b%[[%d;]*[a-zA-Z]", "")
+    local err = raw:gsub("\x1b%][^\x07\x1b]*\x07", "")
+    err = err:gsub("\x1b%].-\x1b\\", "")
+    err = err:gsub("\x1b%[[%d;:?]*[a-zA-Z]", "")
+    err = err:gsub("\r", "")
 
     local file, err_line = err:match("^%s*lua: ([^:]+):(%d+):")
 
+    -- Rust: --> src/main.rs:12:5
     if not file then
-        -- Rust: --> src/main.rs:12:5
         file, err_line = err:match("^%s*%-%->%s+([^:]+):(%d+):")
     end
+    -- C# / MSBuild: Program.cs(12,5): error CS1002:
     if not file then
-        -- C# / MSBuild: Program.cs(12,5): error CS1002:
         file, err_line = err:match("^%s*([^(]+)%((%d+),%d+%)%s*:")
     end
+    -- C/C++/Java/Go/GHC/ld: file:line:col: or file:line:
     if not file then
-        -- C/C++/Java/Go/GHC/ld: file:line:col: or file:line:
         file, err_line = err:match("^%s*([^:]+):(%d+):")
     end
+    -- PHP: ... in /path/file.php on line 12
     if not file then
-        -- PHP: ... in /path/file.php on line 12
         file, err_line = err:match("in (.-) on line (%d+)")
     end
+    -- Python: File "/path/main.py", line 16
     if not file then
-        -- Python: File "/path/main.py", line 16
         file, err_line = err:match('^%s*File "([^"]+)", line (%d+)')
     end
+    -- Bash: ./script.sh: line 3: or script.sh: line 3:
     if not file then
-        -- Bash: ./script.sh: line 3: or script.sh: line 3:
         file, err_line = err:match("^%s*([^:]+): line (%d+):")
     end
 

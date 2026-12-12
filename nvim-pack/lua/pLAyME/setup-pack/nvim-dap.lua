@@ -431,29 +431,32 @@ vim.schedule(function()
     local function resolve_dap_binary(platform_kind)
         local ctx = get_dap_context(platform_kind)
         local saved = remembered_bins[ctx.cache_key]
+        local prompt_default = nil
 
         if type(saved) == "string" and saved ~= "" then
             if vim.fn.filereadable(saved) == 1 and vim.fn.isdirectory(saved) ~= 1 then
-                return saved
+                prompt_default = saved
+            else
+                remembered_bins[ctx.cache_key] = nil
             end
-            remembered_bins[ctx.cache_key] = nil
-            local fallback_dir = vim.fn.fnamemodify(saved, ":h")
-            local manual_default = ctx.dir_root .. "/"
-            if vim.fn.isdirectory(fallback_dir) == 1 then
-                manual_default = fallback_dir .. "/"
-            end
-            local chosen = prompt_exec_path(manual_default)
-            if chosen ~= dap.ABORT then
-                remembered_bins[ctx.cache_key] = chosen
-            end
-            return chosen
         end
 
-        local candidate = find_candidate_binary(ctx, platform_kind)
-        local prompt_default = ctx.dir_root .. "/"
-        if type(candidate) == "string" and candidate ~= "" then
-            prompt_default = candidate
+        if prompt_default == nil then
+            local candidate = find_candidate_binary(ctx, platform_kind)
+            if type(candidate) == "string" and candidate ~= "" then
+                prompt_default = candidate
+            elseif type(saved) == "string" and saved ~= "" then
+                local fallback_dir = vim.fn.fnamemodify(saved, ":h")
+                if vim.fn.isdirectory(fallback_dir) == 1 then
+                    prompt_default = fallback_dir .. "/"
+                else
+                    prompt_default = ctx.dir_root .. "/"
+                end
+            else
+                prompt_default = ctx.dir_root .. "/"
+            end
         end
+
         local chosen = prompt_exec_path(prompt_default)
         if chosen ~= dap.ABORT then
             remembered_bins[ctx.cache_key] = chosen
@@ -3705,9 +3708,41 @@ vim.schedule(function()
     vim.keymap.set("n", "<leader>do", toggle_wine_output_window, { desc = "DAP: Toggle Wine debug output window" })
 
     if ok_dapui then
-        vim.keymap.set({ "n", "v" }, "Q", function()
+        local function eval_under_cursor()
             dapui.eval()
-        end, { desc = "DAP Peek" })
+        end
+
+        vim.keymap.set({ "n", "v" }, "<leader>de", eval_under_cursor, { desc = "DAP Peek / Eval" })
+
+        local active_peek_sessions = {}
+
+        local function enable_dap_q(session)
+            if session ~= nil then
+                active_peek_sessions[session] = true
+            end
+            vim.schedule(function()
+                vim.keymap.set({ "n", "v" }, "Q", eval_under_cursor, { desc = "DAP Peek (active session)" })
+            end)
+        end
+
+        local function disable_dap_q(session)
+            if session ~= nil then
+                active_peek_sessions[session] = nil
+            end
+            if next(active_peek_sessions) ~= nil then
+                return
+            end
+            vim.schedule(function()
+                if next(active_peek_sessions) == nil then
+                    pcall(vim.keymap.del, { "n", "v" }, "Q")
+                end
+            end)
+        end
+
+        dap.listeners.after.event_initialized["dapui_peek_q"] = enable_dap_q
+        dap.listeners.after.event_terminated["dapui_peek_q"]  = disable_dap_q
+        dap.listeners.after.event_exited["dapui_peek_q"]      = disable_dap_q
+        dap.listeners.after.disconnect["dapui_peek_q"]        = disable_dap_q
     end
 
     if ok_dap_view or ok_dapui then

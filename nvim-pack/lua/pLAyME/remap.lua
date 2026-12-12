@@ -53,8 +53,6 @@ vim.keymap.set("n", "<leader>a", "mzggVG")
 
 vim.keymap.set({ "n", "v" }, "<leader>D", '"_d', { desc = "Delete to blackhole register" })
 
-vim.keymap.set("n", "Q", "<nop>")
-
 vim.keymap.set("n", "<M-w>", "<C-w>w", { desc = "Cycle Split Windows" })
 
 vim.keymap.set("n", "<leader>pb", "<C-^>", { desc = "Switch to Previous Buffer" })
@@ -64,12 +62,45 @@ vim.keymap.set("n", "<leader>j", "<cmd>lprevious<CR>zz", { desc = "Location list
 
 vim.keymap.set("n", "<leader>ls", "<cmd>!pwd && ls -laFh --group-directories-first<CR>g<", { silent = true })
 vim.keymap.set("n", "<leader>lc", function() print(vim.fn.expand("%:p:h")) end, { silent = true })
-vim.keymap.set("n", "<leader>chx", "<cmd>!chmod +x %<CR>", { silent = true })
 vim.keymap.set("n", "<leader>nl", "081lF i<CR><Esc>")
 
 vim.keymap.set("n", "<leader>sv", "<C-w>v", { desc = "Split window vertically." })
 vim.keymap.set("n", "<leader>sh", "<C-w>s", { desc = "Split window horizontally." })
 vim.keymap.set("n", "<leader>se", "<C-w>=", { desc = "Make split equal size." })
+
+vim.keymap.set("n", "<leader>chx", function()
+    if vim.bo.buftype ~= "" then
+        vim.notify("Cannot chmod non-file buffer", vim.log.levels.WARN)
+        return
+    end
+    local path = vim.api.nvim_buf_get_name(0)
+    if path == "" then
+        vim.notify("Save buffer before chmod +x", vim.log.levels.WARN)
+        return
+    end
+    local uv = vim.uv
+    if uv == nil then
+        uv = vim.loop
+    end
+    local stat = uv.fs_stat(path)
+    if stat == nil or type(stat.mode) ~= "number" then
+        vim.notify("Failed to stat: " .. path, vim.log.levels.ERROR)
+        return
+    end
+    local new_mode = bit.bor(stat.mode, 64)
+    if bit.band(stat.mode, 32) ~= 0 then
+        new_mode = bit.bor(new_mode, 8)
+    end
+    if bit.band(stat.mode, 4) ~= 0 then
+        new_mode = bit.bor(new_mode, 1)
+    end
+    local ok, err = uv.fs_chmod(path, new_mode)
+    if not ok then
+        vim.notify("chmod failed: " .. tostring(err), vim.log.levels.ERROR)
+        return
+    end
+    vim.notify("chmod +x: " .. vim.fn.fnamemodify(path, ":t"), vim.log.levels.INFO)
+end, { silent = true, desc = "Make current file executable" })
 
 vim.keymap.set("n", "<leader>fp", function()
     local filePath = vim.fn.expand("%:~")
@@ -407,11 +438,23 @@ vim.keymap.set("n", "<leader>sm", function()
     local cur_win = vim.api.nvim_get_current_win()
     local zoom_state = vim.t.split_zoom_state
     if type(zoom_state) == "table" and zoom_state.win == cur_win then
-        if zoom_state.width then
-            pcall(vim.api.nvim_win_set_width, cur_win, zoom_state.width)
-        end
-        if zoom_state.height then
-            pcall(vim.api.nvim_win_set_height, cur_win, zoom_state.height)
+        if vim.api.nvim_win_resize ~= nil then
+            local w = -1
+            local h = -1
+            if zoom_state.width then
+                w = zoom_state.width
+            end
+            if zoom_state.height then
+                h = zoom_state.height
+            end
+            pcall(vim.api.nvim_win_resize, cur_win, w, h)
+        else
+            if zoom_state.width then
+                pcall(vim.api.nvim_win_set_width, cur_win, zoom_state.width)
+            end
+            if zoom_state.height then
+                pcall(vim.api.nvim_win_set_height, cur_win, zoom_state.height)
+            end
         end
         vim.t.split_zoom_state = nil
     else
@@ -447,7 +490,6 @@ vim.keymap.set("n", "<leader>s]", function() resize_split(vim.v.count, "inc_h") 
 vim.keymap.set("n", "<leader>s[", function() resize_split(vim.v.count, "dec_h") end, { desc = "Decrease split height." })
 vim.keymap.set("n", "<leader><", function() resize_split(vim.v.count, "inc_w") end, { desc = "Increase split width." })
 vim.keymap.set("n", "<leader>>", function() resize_split(vim.v.count, "dec_w") end, { desc = "Decrease split width." })
-vim.keymap.set("n", "<leader>sx", "<cmd>close<CR>", { desc = "Close current split." })
 
 -- ============================================================================
 -- Align Pattern
