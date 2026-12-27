@@ -20,7 +20,7 @@ require("flutter-tools").setup({
     },
 })
 
-vim.keymap.set("n", "<leader>fe", ":FlutterRun<CR>", { desc = "Flutter Run" })
-vim.keymap.set("n", "<leader>fq", ":FlutterQuit<CR>", { desc = "Flutter Quit" })
-vim.keymap.set("n", "<leader>fr", ":FlutterRestart<CR>", { desc = "Flutter Hot Restart" })
-vim.keymap.set("n", "<leader>fl", ":FlutterReload<CR>", { desc = "Flutter Hot Reload" })
+-- vim.keymap.set("n", "<leader>fe", ":FlutterRun<CR>", { desc = "Flutter Run" })
+-- vim.keymap.set("n", "<leader>fq", ":FlutterQuit<CR>", { desc = "Flutter Quit" })
+-- vim.keymap.set("n", "<leader>fr", ":FlutterRestart<CR>", { desc = "Flutter Hot Restart" })
+-- vim.keymap.set("n", "<leader>fl", ":FlutterReload<CR>", { desc = "Flutter Hot Reload" })

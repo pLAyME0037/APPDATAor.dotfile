@@ -18,7 +18,6 @@ end, opts)
 
 vim.keymap.set("n", "<C-d>", "<C-d>zz")
 vim.keymap.set("n", "<C-u>", "<C-u>zz")
-vim.keymap.set("n", "<C-c>", ":nohl<CR>", { desc = "Clear search hl", silent = true })
 vim.keymap.set("n", "<C-s>", ":wa<CR>")
 
 vim.keymap.set("n", "n", "nzzzv")
@@ -62,11 +61,21 @@ vim.keymap.set("n", "<leader>j", "<cmd>lprevious<CR>zz", { desc = "Location list
 
 vim.keymap.set("n", "<leader>ls", "<cmd>!pwd && ls -laFh --group-directories-first<CR>g<", { silent = true })
 vim.keymap.set("n", "<leader>lc", function() print(vim.fn.expand("%:p:h")) end, { silent = true })
-vim.keymap.set("n", "<leader>nl", "081lF i<CR><Esc>")
+vim.keymap.set("n", "<leader>nl", "081lF i<CR><Esc>0<<i  <Esc>")
 
 vim.keymap.set("n", "<leader>sv", "<C-w>v", { desc = "Split window vertically." })
 vim.keymap.set("n", "<leader>sh", "<C-w>s", { desc = "Split window horizontally." })
 vim.keymap.set("n", "<leader>se", "<C-w>=", { desc = "Make split equal size." })
+
+local mc_ns = vim.api.nvim_create_namespace("nvim.multicursor")
+
+vim.keymap.set("n", "<C-c>", function()
+    if #vim.api.nvim_buf_get_extmarks(0, mc_ns, 0, -1, { limit = 1 }) > 0 then
+        vim.api.nvim_buf_clear_namespace(0, mc_ns, 0, -1)
+    else
+        vim.cmd("nohlsearch")
+    end
+end, { silent = true, desc = "Clear hl; exit mc if active" })
 
 vim.keymap.set("n", "<leader>chx", function()
     if vim.bo.buftype ~= "" then
@@ -107,6 +116,11 @@ vim.keymap.set("n", "<leader>fp", function()
     vim.fn.setreg("+", filePath)
     print("File path copied to clipboard: " .. filePath)
 end, { desc = "Copy file path to clipboard." })
+
+vim.keymap.set("n", "<leader>fe", function()
+    local fp = vim.fn.expand("%:~")
+    pcall(vim.cmd, "!emacs " .. fp)
+end, { desc = "Open file in emacs." })
 
 vim.keymap.set("n", "<leader>u", function()
     vim.cmd.packadd("nvim.undotree")

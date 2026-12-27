@@ -30,7 +30,7 @@ require("oil").setup({
         ["<C-t>"] = false, -- { "actions.select", opts = { tab = true }, desc = "Open in new tab" },
         ["<C-p>"] = false, -- "actions.preview",
         ["<C-c>"] = false, -- { "actions.close", mode = "n" },
-        ["<C-l>"] = "actions.refresh",
+        ["<C-rl>"] = "actions.refresh",
         ["-"] = { "actions.parent", mode = "n" },
         ["_"] = { "actions.open_cwd", mode = "n" },
         ["`"] = { "actions.cd", mode = "n" },
