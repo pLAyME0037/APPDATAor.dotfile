@@ -1,6 +1,10 @@
 local cmp = require("cmp")
 local has_luasnip, luasnip = pcall(require, "luasnip")
 local lspkind = require("lspkind")
+local lspkind_fmt = lspkind.cmp_format({
+	maxwidth = 25,
+	ellipsis_char = "...",
+})
 local colorizer = require("tailwindcss-colorizer-cmp").formatter
 local compare = cmp.config.compare
 
@@ -157,10 +161,7 @@ cmp.setup({
                 icon = ""
             end
             vim_item.kind = string.format("%s %s", icon, vim_item.kind)
-            vim_item = lspkind.cmp_format({
-                maxwidth = 25,
-                ellipsis_char = "...",
-            })(entry, vim_item)
+			vim_item = lspkind_fmt(entry, vim_item)
             if entry.source.name == "nvim_lsp" then
                 vim_item = colorizer(entry, vim_item)
             end

@@ -1,5 +1,6 @@
 local lint = require("lint")
 local lint_augroup = vim.api.nvim_create_augroup("lint", { clear = true })
+local exec_cache = {}
 
 lint.linters_by_ft = {
     javascript = { "biomejs" },
@@ -74,7 +75,14 @@ local function try_lint_safe(bufnr, notify_missing)
     local missing = {}
     for _, name in ipairs(configured) do
         local cmd = resolve_linter_cmd(name)
-        if cmd ~= nil and vim.fn.executable(cmd) == 1 then
+		local is_exec = false
+		if cmd ~= nil then
+			if exec_cache[cmd] == nil then
+				exec_cache[cmd] = (vim.fn.executable(cmd) == 1)
+			end
+			is_exec = exec_cache[cmd]
+		end
+		if is_exec then
             table.insert(available, name)
         else
             table.insert(missing, name)

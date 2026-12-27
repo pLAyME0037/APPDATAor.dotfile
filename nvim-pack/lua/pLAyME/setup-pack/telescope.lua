@@ -456,6 +456,13 @@ local function list_functions()
         ::continue::
     end
 
+	local call_counts = {}
+	for _, line in ipairs(lines) do
+		for ident in line:gmatch("([%w_]+)%s*%(") do
+			call_counts[ident] = (call_counts[ident] or 0) + 1
+		end
+	end
+
     for _, entry in ipairs(results) do
         local raw = entry.raw_name
         if not raw then
@@ -464,13 +471,11 @@ local function list_functions()
         if not raw then
             raw = entry.name
         end
-        local safe_raw = raw:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%1")
-        local count = 0
-        for i, line in ipairs(lines) do
-            if i ~= entry.line and line:match(safe_raw .. "%s*%(") then
-                count = count + 1
-            end
-        end
+		local count = call_counts[raw] or 0
+		local safe_raw = raw:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%1")
+		if lines[entry.line] and lines[entry.line]:match(safe_raw .. "%s*%(") then
+			count = math.max(0, count - 1)
+		end
         entry.call_count = count
     end
 
@@ -549,6 +554,7 @@ local search_home_dirs = function(is_cd)
         return
     end
 
+	local unpack_fn = table.unpack or unpack
     builtin.find_files({
         prompt_title = "jump to dir",
         find_command = {
@@ -568,7 +574,7 @@ local search_home_dirs = function(is_cd)
             "--exclude", "packages",
             "--exclude", "legal",
             ".",
-            unpack(dirs)
+            unpack_fn(dirs)
         },
 
         path_display = function(_, path)

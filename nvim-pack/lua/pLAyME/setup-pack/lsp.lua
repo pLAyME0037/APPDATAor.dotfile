@@ -15,23 +15,22 @@ local function is_ipynb_uri(uri)
     return lower:find("%.ipynb") ~= nil or lower:find("/%.ipynb%.nvim/") ~= nil
 end
 
-local orig_publish_diagnostics = vim.lsp.handlers["textDocument/publishDiagnostics"]
-vim.lsp.handlers["textDocument/publishDiagnostics"] = function(err, result, ctx, config)
+local function filtered_publish_diagnostics(err, result, ctx, config)
     if result and result.diagnostics and is_ipynb_uri(result.uri) then
         local filtered = {}
         for _, diag in ipairs(result.diagnostics) do
             local code = tostring(diag.code or "")
             local msg = tostring(diag.message or ""):lower()
             local is_junk = ignored_cell_codes[code]
-                or msg:find("too many blank lines")
-                or msg:find("blank line at end of file")
+				or msg:find("too many blank lines", 1, true)
+				or msg:find("blank line at end of file", 1, true)
             if not is_junk then
                 table.insert(filtered, diag)
             end
         end
         result.diagnostics = filtered
     end
-    return orig_publish_diagnostics(err, result, ctx, config)
+	return vim.lsp.diagnostic.on_publish_diagnostics(err, result, ctx, config)
 end
 
 vim.lsp.config("pylsp", {
@@ -63,6 +62,9 @@ mason.setup({
 
 vim.lsp.config("*", {
     capabilities = capabilities,
+	handlers = {
+		["textDocument/publishDiagnostics"] = filtered_publish_diagnostics,
+	},
 })
 
 vim.lsp.config("lua_ls", {

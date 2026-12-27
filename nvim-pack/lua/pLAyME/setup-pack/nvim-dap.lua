@@ -1,6 +1,9 @@
 vim.schedule(function()
-    local dap     = require("dap")
-    local Session = require("dap.session")
+    local dap         = require("dap")
+    local Session     = require("dap.session")
+	local util        = require("pLAyME.util")
+	local popup_alpha = require("pLAyME.popup_alpha")
+	local dap_state   = require("pLAyME.setup-pack.dap.state")
 
     local ok_dapui,    dapui       = pcall(require, "dapui")
     local ok_dap_view, dap_view    = pcall(require, "dap-view")
@@ -78,8 +81,23 @@ vim.schedule(function()
         end
     end
 
+	local function clear_session_rpc_queue(session, err_msg)
+		if session == nil then
+			return
+		end
+		local queue = session._rpc_queue
+		session._rpc_queue = {}
+		session._rpc_busy = false
+		if type(queue) == "table" then
+			for _, item in ipairs(queue) do
+				pcall(item.callback, nil, err_msg)
+			end
+		end
+	end
+
     local function cleanup_session_rpc_dir(session)
         if session ~= nil then
+			clear_session_rpc_queue(session, "DAP session ended")
             local sdir = active_rpc_dirs[session]
             if sdir ~= nil then
                 remove_dir_recursive(sdir)
@@ -92,51 +110,7 @@ vim.schedule(function()
         end
     end
 
-    local function parse_cli_args(raw)
-        local args      = {}
-        local current   = {}
-        local in_single = false
-        local in_double = false
-        local escaped   = false
-        local has_token = false
-
-        for i = 1, #raw do
-            local ch = raw:sub(i, i)
-            if escaped then
-                table.insert(current, ch)
-                escaped = false
-                has_token = true
-            elseif ch == "\\" and not in_single then
-                escaped = true
-                has_token = true
-            elseif ch == "'" and not in_double then
-                in_single = not in_single
-                has_token = true
-            elseif ch == '"' and not in_single then
-                in_double = not in_double
-                has_token = true
-            elseif ch:match("%s") and not in_single and not in_double then
-                if has_token then
-                    table.insert(args, table.concat(current))
-                    current = {}
-                    has_token = false
-                end
-            else
-                table.insert(current, ch)
-                has_token = true
-            end
-        end
-
-        if in_single or in_double or escaped then
-            return nil, "Unterminated quote or trailing escape in arguments"
-        end
-
-        if has_token then
-            table.insert(args, table.concat(current))
-        end
-
-        return args, nil
-    end
+	local parse_cli_args = util.split_shell_args
 
     local remembered_bins = {}
 
@@ -195,38 +169,9 @@ vim.schedule(function()
         "Cargo.toml",
     }
 
-    local function find_project_root(start)
-        if type(start) ~= "string" or start == "" then
-            return nil, nil
-        end
-        local home_dir = vim.fs.normalize(vim.fn.expand("~"))
-        local d = vim.fs.normalize(start)
-
-        while true do
-            if d == home_dir or d == "/" then
-                break
-            end
-            for _, m in ipairs(build_markers) do
-                if vim.fn.filereadable(d .. "/" .. m) == 1 then
-                    return d, m
-                end
-            end
-            for name, ftype in vim.fs.dir(d) do
-                if ftype == "file" or ftype == "link" then
-                    if vim.endswith(name, ".csproj") and vim.fn.filereadable(d .. "/" .. name) == 1 then
-                        return d, "*.csproj"
-                    end
-                end
-            end
-            local parent = vim.fn.fnamemodify(d, ":h")
-            if parent == d then
-                break
-            end
-            d = parent
-        end
-
-        return nil, nil
-    end
+	local function find_project_root(start)
+		return util.find_project_root(start, build_markers)
+	end
 
     local function read_file_magic(path, count)
         local fd = vim.uv.fs_open(path, "r", 438)
@@ -489,6 +434,39 @@ vim.schedule(function()
         return nil
     end
 
+	local wine_flush_pending = false
+	local wine_pending_lines = {}
+
+	local function schedule_wine_buf_flush()
+		if wine_flush_pending then
+			return
+		end
+		wine_flush_pending = true
+		vim.schedule(function()
+			wine_flush_pending = false
+			local batch = wine_pending_lines
+			wine_pending_lines = {}
+			local buf = wine_sessions.out_buf
+			if #batch == 0 or buf == nil or not vim.api.nvim_buf_is_valid(buf) then
+				return
+			end
+			local was_mod = vim.bo[buf].modifiable
+			vim.bo[buf].modifiable = true
+			local line_count = vim.api.nvim_buf_line_count(buf)
+			local first_line = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+			if line_count == 1 and first_line == "" then
+				vim.api.nvim_buf_set_lines(buf, 0, 1, false, batch)
+			else
+				vim.api.nvim_buf_set_lines(buf, -1, -1, false, batch)
+			end
+			vim.bo[buf].modifiable = was_mod
+			if wine_sessions.out_win ~= nil and vim.api.nvim_win_is_valid(wine_sessions.out_win) then
+				local last = vim.api.nvim_buf_line_count(buf)
+				pcall(vim.api.nvim_win_set_cursor, wine_sessions.out_win, { last, 0 })
+			end
+		end)
+	end
+
     local function append_wine_output_lines(chunks, stream_name)
         local buf = wine_sessions.out_buf
         local buf_key = "stderr_buf"
@@ -511,28 +489,16 @@ vim.schedule(function()
                 end
             end
         end
+
         if skip_buf or #lines == 0 then
             return lines
         end
-        vim.schedule(function()
-            if not vim.api.nvim_buf_is_valid(buf) then
-                return
-            end
-            local was_mod = vim.bo[buf].modifiable
-            vim.bo[buf].modifiable = true
-            local line_count = vim.api.nvim_buf_line_count(buf)
-            local first_line = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-            if line_count == 1 and first_line == "" then
-                vim.api.nvim_buf_set_lines(buf, 0, 1, false, lines)
-            else
-                vim.api.nvim_buf_set_lines(buf, -1, -1, false, lines)
-            end
-            vim.bo[buf].modifiable = was_mod
-            if wine_sessions.out_win ~= nil and vim.api.nvim_win_is_valid(wine_sessions.out_win) then
-                local last = vim.api.nvim_buf_line_count(buf)
-                pcall(vim.api.nvim_win_set_cursor, wine_sessions.out_win, { last, 0 })
-            end
-        end)
+
+		for _, line in ipairs(lines) do
+			table.insert(wine_pending_lines, line)
+		end
+		schedule_wine_buf_flush()
+
         return lines
     end
 
@@ -1236,10 +1202,6 @@ vim.schedule(function()
     -- ----------------------------------------------------
     -- 4a. RAD-DEBUGGER WORKFLOW HELPERS
     -- ----------------------------------------------------
-    local assembly_mode = false
-    local hex_mode = false
-    local current_tab_idx = 1
-
     local view_tabs = {
         { id = "scopes",      key = "S" },
         { id = "watches",     key = "W" },
@@ -1325,10 +1287,11 @@ vim.schedule(function()
             end
         end)
     end
+
     local function sync_tab_index(target_id)
         for idx, tab in ipairs(view_tabs) do
             if tab.id == target_id then
-                current_tab_idx = idx
+                dap_state.current_tab_idx = idx
                 return
             end
         end
@@ -1393,8 +1356,8 @@ vim.schedule(function()
             sync_tab_index(dv_state.current_section)
         end
 
-        current_tab_idx = (current_tab_idx % #view_tabs) + 1
-        local next_tab = view_tabs[current_tab_idx]
+		dap_state.current_tab_idx = (dap_state.current_tab_idx % #view_tabs) + 1
+		local next_tab = view_tabs[dap_state.current_tab_idx]
         switch_dap_view(next_tab.id, next_tab.key)
     end
 
@@ -1421,10 +1384,10 @@ vim.schedule(function()
     end
 
     local function toggle_assembly_mode()
-        assembly_mode = not assembly_mode
-        if assembly_mode then
+		dap_state.assembly_mode = not dap_state.assembly_mode
+		if dap_state.assembly_mode then
             if not ok_disasm then
-                assembly_mode = false
+                dap_state.assembly_mode = false
                 vim.notify("nvim-dap-disasm not installed; run :PackUpdate", vim.log.levels.WARN)
                 return
             end
@@ -1445,7 +1408,11 @@ vim.schedule(function()
             return false
         end
         local lower = var_type:lower()
-        if lower:find("%*") or lower:find("ptr") or lower:find("pointer") or lower:find("addr") then
+		if lower:find("%*")
+			or lower:find("%f[%w_]ptr%f[^%w_]")
+			or lower:find("%f[%w_]pointer%f[^%w_]")
+			or lower:find("%f[%w_]uintptr_t%f[^%w_]")
+			or lower:find("%f[%w_]intptr_t%f[^%w_]") then
             return true
         end
         return false
@@ -1606,7 +1573,7 @@ vim.schedule(function()
                         base = arguments
                     end
                     args = vim.tbl_extend("force", base, {
-                        format = { hex = hex_mode },
+                        format = { hex = dap_state.hex_mode },
                     })
                 end
             end
@@ -1614,21 +1581,25 @@ vim.schedule(function()
         end
     end
 
+	local function should_skip_hex_format(session)
+		local caps = nil
+		if session then
+			caps = session.capabilities
+		end
+		local native_hex = type(caps) == "table" and caps.supportsValueFormattingOptions == true
+		if not dap_state.hex_mode and native_hex then
+			return true
+		end
+		return false
+	end
+
     dap.listeners.before.variables["hex_mode_formatter"] = function(session, err, response)
-        if err or type(response) ~= "table" or type(response.variables) ~= "table" then
-            return
-        end
-        local caps = nil
-        if session then
-            caps = session.capabilities
-        end
-        local native_hex = type(caps) == "table" and caps.supportsValueFormattingOptions == true
-        if not hex_mode and native_hex then
+		if err or type(response) ~= "table" or type(response.variables) ~= "table" or should_skip_hex_format(session) then
             return
         end
         for _, var in ipairs(response.variables) do
             if type(var) == "table" and type(var.value) == "string" then
-                if hex_mode then
+                if dap_state.hex_mode then
                     var.value = format_int_value(var.value, true, var.type)
                 elseif type(var.type) == "string" then
                     var.value = format_int_value(var.value, false, var.type)
@@ -1638,18 +1609,10 @@ vim.schedule(function()
     end
 
     dap.listeners.before.evaluate["hex_mode_formatter"] = function(session, err, response)
-        if err or type(response) ~= "table" or type(response.result) ~= "string" then
+		if err or type(response) ~= "table" or type(response.result) ~= "string" or should_skip_hex_format(session) then
             return
         end
-        local caps = nil
-        if session then
-            caps = session.capabilities
-        end
-        local native_hex = type(caps) == "table" and caps.supportsValueFormattingOptions == true
-        if not hex_mode and native_hex then
-            return
-        end
-        if hex_mode then
+        if dap_state.hex_mode then
             response.result = format_int_value(response.result, true, response.type)
         elseif type(response.type) == "string" then
             response.result = format_int_value(response.result, false, response.type)
@@ -1661,7 +1624,7 @@ vim.schedule(function()
             return
         end
         local target_mode = "dec"
-        if hex_mode then
+        if dap_state.hex_mode then
             target_mode = "hex"
         end
         for _, inst in ipairs(response.instructions) do
@@ -1728,7 +1691,7 @@ vim.schedule(function()
         local orig_buf = vim.api.nvim_win_get_buf(orig_win)
         local orig_cursor = vim.api.nvim_win_get_cursor(orig_win)
 
-        hex_mode = not hex_mode
+        dap_state.hex_mode = not dap_state.hex_mode
 
         if type(refresh_mem_inspector) == "function" then
             refresh_mem_inspector(false, true)
@@ -1758,17 +1721,16 @@ vim.schedule(function()
                 end
                 restore_focus_and_cursor(orig_win, orig_buf, orig_cursor)
                 vim.schedule(function()
-                    restore_focus_and_cursor(orig_win, orig_buf, orig_cursor)
+					local cur_win = vim.api.nvim_get_current_win()
+					if cur_win ~= orig_win then
+						local cur_ft = vim.bo[vim.api.nvim_win_get_buf(cur_win)].filetype
+						if is_dap_filetype(cur_ft) then
+							restore_focus_and_cursor(orig_win, orig_buf, orig_cursor)
+						end
+					else
+						restore_focus_and_cursor(orig_win, orig_buf, orig_cursor)
+					end
                 end)
-                vim.defer_fn(function()
-                    local cur_win = vim.api.nvim_get_current_win()
-                    if cur_win ~= orig_win then
-                        local cur_ft = vim.bo[vim.api.nvim_win_get_buf(cur_win)].filetype
-                        if is_dap_filetype(cur_ft) then
-                            restore_focus_and_cursor(orig_win, orig_buf, orig_cursor)
-                        end
-                    end
-                end, 35)
             end
 
             if session.current_frame and type(session.current_frame.id) == "number" then
@@ -1784,15 +1746,20 @@ vim.schedule(function()
             end
         end
 
-        if hex_mode then
+        if dap_state.hex_mode then
             vim.notify("DAP Display Mode: HEX", vim.log.levels.INFO)
         else
             vim.notify("DAP Display Mode: DECIMAL", vim.log.levels.INFO)
         end
     end
 
+	dap_state.register_handlers({
+		toggle_hex = toggle_hex_mode,
+		toggle_assembly = toggle_assembly_mode,
+	})
+
     local function step_opts()
-        if assembly_mode then
+        if dap_state.assembly_mode then
             return { granularity = "instruction" }
         end
         return nil
@@ -1820,7 +1787,12 @@ vim.schedule(function()
 
         local function finish(data, err_msg)
             session._rpc_busy = false
-            item.callback(data, err_msg)
+			local ok_cb, cb_err = pcall(item.callback, data, err_msg)
+			if not ok_cb then
+				vim.schedule(function()
+					vim.notify("GDB RPC callback error: " .. tostring(cb_err), vim.log.levels.ERROR)
+				end)
+			end
             run_next_gdb_rpc(session)
         end
 
@@ -2006,6 +1978,18 @@ vim.schedule(function()
         return string.format("0x%x", new_lo)
     end
 
+	local function compute_popup_geometry(width_ratio, height_ratio)
+		local width = math.max(1, math.floor(vim.o.columns * width_ratio))
+		local height = math.max(1, math.floor(vim.o.lines * height_ratio))
+		return {
+			relative = "editor",
+			width = width,
+			height = height,
+			row = math.floor((vim.o.lines - height) / 2),
+			col = math.floor((vim.o.columns - width) / 2),
+		}
+	end
+
     local function open_scratch_float(title, lines, ft, initial_line, on_buf_ready)
         vim.schedule(function()
             local buf = vim.api.nvim_create_buf(false, true)
@@ -2017,32 +2001,20 @@ vim.schedule(function()
                 vim.bo[buf].filetype = ft
             end
 
-            local max_w = 0
-            for _, line in ipairs(lines) do
-                if #line > max_w then
-                    max_w = #line
-                end
-            end
-            local width = math.min(math.max(max_w + 4, 72), math.floor(vim.o.columns * 0.90))
-            local height = math.min(math.max(#lines + 2, 10), math.floor(vim.o.lines * 0.80))
-
-            local win = vim.api.nvim_open_win(buf, true, {
-                relative = "editor",
-                width = width,
-                height = height,
-                row = math.floor((vim.o.lines - height) / 2),
-                col = math.floor((vim.o.columns - width) / 2),
-                style = "minimal",
-                border = "rounded",
-                title = " " .. title .. " ",
-                title_pos = "center",
-            })
+			local win_cfg = compute_popup_geometry(0.80, 0.80)
+			win_cfg.style = "minimal"
+			win_cfg.border = "rounded"
+			win_cfg.title = " " .. title .. " "
+			win_cfg.title_pos = "center"
+			local win = vim.api.nvim_open_win(buf, true, win_cfg)
+			popup_alpha.attach(win, buf)
 
             if type(initial_line) == "number" and initial_line >= 1 and initial_line <= #lines then
                 pcall(vim.api.nvim_win_set_cursor, win, { initial_line, 0 })
             end
 
             local function close_win()
+                popup_alpha.detach(win)
                 if vim.api.nvim_win_is_valid(win) then
                     vim.api.nvim_win_close(win, true)
                 end
@@ -2198,6 +2170,7 @@ vim.schedule(function()
     local mem_insp_state = {
         buf         = nil,
         win         = nil,
+        session     = nil,
         expr        = nil,
         mem_ref     = nil,
         addr_label  = nil,
@@ -2388,7 +2361,7 @@ vim.schedule(function()
         add_hl(#lines - 1, 0, #sep_line, "DapMemSeparator")
 
         local byte_tag = "[Bytes: DEC]"
-        if hex_mode then
+        if dap_state.hex_mode then
             byte_tag = "[Bytes: HEX]"
         end
         local addr_tag = "[Addr: HEX]"
@@ -2396,17 +2369,17 @@ vim.schedule(function()
             addr_tag = "[Addr: DEC]"
         end
 
-        local dump_title = "Raw Memory Dump (16 bytes/row)"
+        local dump_title = "Raw Memory Dump (16 bytes/row) "
         local dump_tags  = byte_tag .. " " .. addr_tag
-        local dump_hints = "  [x] Bytes  [a] Addr  [ [|] ] Page  [s] SearchAddr  [m] MemView  [r] Refresh  [q] Close"
-        local dump_hdr = dump_title .. dump_tags .. dump_hints
+        local dump_hints = "  [x] Bytes  [a] Addr  [|] Page  [s] SearchAddr  [m] MemView  [r] Refresh  [q] Close"
+        local dump_hdr   = dump_title .. dump_tags .. dump_hints
         table.insert(lines, dump_hdr)
         add_hl(#lines - 1, 0, #dump_title, "DapMemHeader")
         add_hl(#lines - 1, #dump_title, #dump_title + #dump_tags, "DapMemModeTag")
         add_hl(#lines - 1, #dump_title + #dump_tags, #dump_hdr, "DapMemHint")
 
         local half_width = 31
-        if hex_mode then
+        if dap_state.hex_mode then
             half_width = 23
         end
 
@@ -2419,7 +2392,7 @@ vim.schedule(function()
                 local token
                 if idx <= #bytes then
                     local b = bytes[idx]
-                    if hex_mode then
+                    if dap_state.hex_mode then
                         token = string.format("%02x", b)
                     else
                         token = string.format("%03d", b)
@@ -2430,7 +2403,7 @@ vim.schedule(function()
                         table.insert(ascii_col, ".")
                     end
                 else
-                    if hex_mode then
+                    if dap_state.hex_mode then
                         token = "  "
                     else
                         token = "   "
@@ -2466,14 +2439,7 @@ vim.schedule(function()
     local function render_mem_inspector_window()
         ensure_mem_highlights()
         local lines, hls = build_mem_inspector_content()
-        local max_w = 0
-        for _, line in ipairs(lines) do
-            if #line > max_w then
-                max_w = #line
-            end
-        end
-        local width  = math.min(math.max(max_w + 4, 88), math.floor(vim.o.columns * 0.94))
-        local height = math.min(math.max(#lines + 2, 12), math.floor(vim.o.lines * 0.85))
+		local win_geom = compute_popup_geometry(0.80, 0.80)
 
         if mem_insp_state.buf == nil or not vim.api.nvim_buf_is_valid(mem_insp_state.buf) then
             local buf = vim.api.nvim_create_buf(false, true)
@@ -2482,6 +2448,7 @@ vim.schedule(function()
 
             local function close_inspector()
                 if mem_insp_state.win ~= nil and vim.api.nvim_win_is_valid(mem_insp_state.win) then
+					popup_alpha.detach(mem_insp_state.win)
                     vim.api.nvim_win_close(mem_insp_state.win, true)
                 end
                 mem_insp_state.win = nil
@@ -2552,29 +2519,21 @@ vim.schedule(function()
 
         vim.api.nvim_buf_clear_namespace(mem_insp_state.buf, mem_insp_ns, 0, -1)
         for _, item in ipairs(hls) do
-            pcall(vim.api.nvim_buf_add_highlight, mem_insp_state.buf, mem_insp_ns, item[4], item[1], item[2], item[3])
+			pcall(vim.api.nvim_buf_set_extmark, mem_insp_state.buf, mem_insp_ns, item[1], item[2], {
+				end_col = item[3],
+				hl_group = item[4],
+			})
         end
 
         if mem_insp_state.win == nil or not vim.api.nvim_win_is_valid(mem_insp_state.win) then
-            mem_insp_state.win = vim.api.nvim_open_win(mem_insp_state.buf, true, {
-                relative  = "editor",
-                width     = width,
-                height    = height,
-                row       = math.floor((vim.o.lines - height) / 2),
-                col       = math.floor((vim.o.columns - width) / 2),
-                style     = "minimal",
-                border    = "rounded",
-                title     = " Memory Inspector ",
-                title_pos = "center",
-            })
+			win_geom.style = "minimal"
+			win_geom.border = "rounded"
+			win_geom.title = " Memory Inspector "
+			win_geom.title_pos = "center"
+			mem_insp_state.win = vim.api.nvim_open_win(mem_insp_state.buf, true, win_geom)
+			popup_alpha.attach(mem_insp_state.win, mem_insp_state.buf)
         else
-            pcall(vim.api.nvim_win_set_config, mem_insp_state.win, {
-                relative  = "editor",
-                width     = width,
-                height    = height,
-                row       = math.floor((vim.o.lines - height) / 2),
-                col       = math.floor((vim.o.columns - width) / 2),
-            })
+			pcall(vim.api.nvim_win_set_config, mem_insp_state.win, win_geom)
         end
     end
 
@@ -2583,7 +2542,7 @@ vim.schedule(function()
             return
         end
         if sync_global_hex and mem_insp_state.interp_mode ~= "bin" then
-            if hex_mode then
+            if dap_state.hex_mode then
                 mem_insp_state.interp_mode = "hex"
             else
                 mem_insp_state.interp_mode = "dec"
@@ -2606,6 +2565,9 @@ vim.schedule(function()
             offset          = req_offset,
             count           = mem_insp_state.count,
         }, function(mem_err, mem_resp)
+			if dap.session() ~= session or mem_insp_state.session ~= session then
+				return
+			end
             if mem_err or type(mem_resp) ~= "table" or type(mem_resp.data) ~= "string" then
                 vim.schedule(function()
                     vim.notify("readMemory failed in Memory Inspector", vim.log.levels.ERROR)
@@ -2712,6 +2674,9 @@ vim.schedule(function()
             offset = 0,
             count = mem_insp_state.count,
         }, function(mem_err, mem_resp)
+			if dap.session() ~= session then
+				return
+			end
             if mem_err or type(mem_resp) ~= "table" or type(mem_resp.data) ~= "string" then
                 vim.schedule(function()
                     local msg = "readMemory failed"
@@ -2744,6 +2709,7 @@ vim.schedule(function()
             end
 
             local function show_with_region(region_text)
+                mem_insp_state.session     = session
                 mem_insp_state.expr        = expr
                 mem_insp_state.mem_ref     = mem_ref
                 mem_insp_state.addr_label  = addr_label
@@ -2751,7 +2717,7 @@ vim.schedule(function()
                 mem_insp_state.region_text = region_text
                 mem_insp_state.offset      = 0
                 mem_insp_state.raw_bytes   = raw_bytes
-                if hex_mode then
+                if dap_state.hex_mode then
                     mem_insp_state.interp_mode = "hex"
                 else
                     mem_insp_state.interp_mode = "dec"
@@ -2817,6 +2783,9 @@ vim.schedule(function()
             "Keys : [<CR>/m] Inspect Memory  [s] Search For Hit Addr  [y] Yank Addr  [q] Close",
             string.rep("-", 92),
         }
+		if res.truncated == true then
+			table.insert(out_lines, 3, "WARN : One or more regions exceeded 16 MiB scan cap; results may be incomplete.")
+		end
 
         if #res.hits == 0 then
             table.insert(out_lines, "(no matches found)")
@@ -3368,26 +3337,47 @@ vim.schedule(function()
         win          = nil,
         pc_ref       = "",
         instructions = {},
+        src_cache    = {},
         byte_mode    = "dec",
         dec_addr     = false,
     }
+	local function get_source_tabstop(path)
+		local bnr = vim.fn.bufnr(path)
+		if bnr ~= -1 and vim.api.nvim_buf_is_loaded(bnr) then
+			local ts = vim.bo[bnr].tabstop
+			if type(ts) == "number" and ts > 0 then
+				return ts
+			end
+		end
+		if type(vim.bo.tabstop) == "number" and vim.bo.tabstop > 0 then
+			return vim.bo.tabstop
+		end
+		return 4
+	end
 
     local function build_asm_lines()
-        local file_cache = {}
+        local file_cache = asm_view_state.src_cache
         local function read_source_line(path, line_num)
             if type(path) ~= "string" or path == "" or type(line_num) ~= "number" or line_num < 1 then
                 return nil
             end
             if file_cache[path] == nil then
                 if vim.fn.filereadable(path) == 1 then
-                    file_cache[path] = vim.fn.readfile(path)
+					file_cache[path] = {
+						lines = vim.fn.readfile(path),
+						tabstop = get_source_tabstop(path),
+					}
                 else
                     file_cache[path] = false
                 end
             end
             local cached = file_cache[path]
             if type(cached) == "table" then
-                return cached[line_num]
+				local raw = cached.lines[line_num]
+				if type(raw) == "string" then
+					local trimmed_right = raw:gsub("%s+$", "")
+					return util.expand_leading_tabs(trimmed_right, cached.tabstop)
+				end
             end
             return nil
         end
@@ -3430,14 +3420,8 @@ vim.schedule(function()
                 if loc_key ~= last_loc_key then
                     last_loc_key = loc_key
                     local src_text = read_source_line(src_path, src_line_nr)
-                    local fname = vim.fn.fnamemodify(src_path, ":t")
-                    if src_text then
-                        table.insert(lines, string.format(
-                            "  ; [%s:%d] %s",
-                            fname, src_line_nr, vim.trim(src_text)
-                        ))
-                    else
-                        table.insert(lines, string.format("  ; [%s:%d]", fname, src_line_nr))
+					if src_text ~= nil then
+						table.insert(lines, src_text)
                     end
                 end
             end
@@ -3479,14 +3463,7 @@ vim.schedule(function()
 
     local function render_asm_window()
         local lines, pc_line_nr = build_asm_lines()
-        local max_w = 0
-        for _, line in ipairs(lines) do
-            if #line > max_w then
-                max_w = #line
-            end
-        end
-        local width  = math.min(math.max(max_w + 4, 82), math.floor(vim.o.columns * 0.94))
-        local height = math.min(math.max(#lines + 2, 12), math.floor(vim.o.lines * 0.82))
+		local win_geom = compute_popup_geometry(0.80, 0.80)
 
         if asm_view_state.buf == nil or not vim.api.nvim_buf_is_valid(asm_view_state.buf) then
             local buf = vim.api.nvim_create_buf(false, true)
@@ -3496,6 +3473,7 @@ vim.schedule(function()
 
             local function close_asm()
                 if asm_view_state.win ~= nil and vim.api.nvim_win_is_valid(asm_view_state.win) then
+					popup_alpha.detach(asm_view_state.win)
                     vim.api.nvim_win_close(asm_view_state.win, true)
                 end
                 asm_view_state.win = nil
@@ -3531,25 +3509,14 @@ vim.schedule(function()
         vim.bo[asm_view_state.buf].modifiable = false
 
         if asm_view_state.win == nil or not vim.api.nvim_win_is_valid(asm_view_state.win) then
-            asm_view_state.win = vim.api.nvim_open_win(asm_view_state.buf, true, {
-                relative  = "editor",
-                width     = width,
-                height    = height,
-                row       = math.floor((vim.o.lines - height) / 2),
-                col       = math.floor((vim.o.columns - width) / 2),
-                style     = "minimal",
-                border    = "rounded",
-                title     = " Interleaved Source + ASM ",
-                title_pos = "center",
-            })
+			win_geom.style = "minimal"
+			win_geom.border = "rounded"
+			win_geom.title = " Interleaved Source + ASM "
+			win_geom.title_pos = "center"
+			asm_view_state.win = vim.api.nvim_open_win(asm_view_state.buf, true, win_geom)
+			popup_alpha.attach(asm_view_state.win, asm_view_state.buf)
         else
-            pcall(vim.api.nvim_win_set_config, asm_view_state.win, {
-                relative  = "editor",
-                width     = width,
-                height    = height,
-                row       = math.floor((vim.o.lines - height) / 2),
-                col       = math.floor((vim.o.columns - width) / 2),
-            })
+			pcall(vim.api.nvim_win_set_config, asm_view_state.win, win_geom)
         end
 
         if type(pc_line_nr) == "number" and asm_view_state.win ~= nil and vim.api.nvim_win_is_valid(asm_view_state.win) then
@@ -3574,9 +3541,10 @@ vim.schedule(function()
         local function apply_and_render(pc_str, insns)
             asm_view_state.pc_ref = pc_str
             asm_view_state.instructions = insns
-            if hex_mode and asm_view_state.byte_mode ~= "bin" then
+			asm_view_state.src_cache = {}
+			if dap_state.hex_mode and asm_view_state.byte_mode ~= "bin" then
                 asm_view_state.byte_mode = "hex"
-            elseif not hex_mode and asm_view_state.byte_mode ~= "bin" then
+			elseif not dap_state.hex_mode and asm_view_state.byte_mode ~= "bin" then
                 asm_view_state.byte_mode = "dec"
             end
             vim.schedule(function()
@@ -3585,6 +3553,27 @@ vim.schedule(function()
                 end
             end)
         end
+
+		local function fetch_gdb_asm()
+			gdb_rpc_call(session, { action = "asm", expr = "$pc", before = 12, after = 28 }, function(res, rpc_err)
+				if rpc_err ~= nil then
+					vim.schedule(function()
+						vim.notify("Disassemble failed: " .. rpc_err, vim.log.levels.ERROR)
+					end)
+					return
+				end
+				if type(res) ~= "table" or type(res.instructions) ~= "table" then
+					vim.schedule(function()
+						vim.notify("Disassemble returned invalid instructions payload", vim.log.levels.ERROR)
+					end)
+					return
+				end
+				for _, inst in ipairs(res.instructions) do
+					inst._raw_hex_bytes = inst.instructionBytes
+				end
+				apply_and_render(tostring(res.pc or ""), res.instructions)
+			end)
+		end
 
         if type(pc_ref) == "string" and pc_ref ~= "" then
             session:request("disassemble", {
@@ -3598,18 +3587,7 @@ vim.schedule(function()
                     return
                 end
                 if adapter_type == "gdb" then
-                    gdb_rpc_call(session, { action = "asm", expr = "$pc", before = 12, after = 28 }, function(res, rpc_err)
-                        if rpc_err ~= nil then
-                            vim.schedule(function()
-                                vim.notify("Disassemble failed: " .. rpc_err, vim.log.levels.ERROR)
-                            end)
-                            return
-                        end
-                        for _, inst in ipairs(res.instructions) do
-                            inst._raw_hex_bytes = inst.instructionBytes
-                        end
-                        apply_and_render(res.pc, res.instructions)
-                    end)
+                    fetch_gdb_asm()
                     return
                 end
                 vim.schedule(function()
@@ -3620,18 +3598,7 @@ vim.schedule(function()
         end
 
         if adapter_type == "gdb" then
-            gdb_rpc_call(session, { action = "asm", expr = "$pc", before = 12, after = 28 }, function(res, rpc_err)
-                if rpc_err ~= nil then
-                    vim.schedule(function()
-                        vim.notify("Disassemble failed: " .. rpc_err, vim.log.levels.ERROR)
-                    end)
-                    return
-                end
-                for _, inst in ipairs(res.instructions) do
-                    inst._raw_hex_bytes = inst.instructionBytes
-                end
-                apply_and_render(res.pc, res.instructions)
-            end)
+            fetch_gdb_asm()
             return
         end
 
@@ -3643,7 +3610,7 @@ vim.schedule(function()
             return
         end
         if sync_global_hex and asm_view_state.byte_mode ~= "bin" then
-            if hex_mode then
+            if dap_state.hex_mode then
                 asm_view_state.byte_mode = "hex"
             else
                 asm_view_state.byte_mode = "dec"
@@ -3699,8 +3666,8 @@ vim.schedule(function()
 
     vim.keymap.set("n", "<leader>dz", toggle_fullscreen_element, { desc = "DAP: Toggle fullscreen element / layout" })
     vim.keymap.set("n", "<leader>dt", cycle_dap_tab, { desc = "DAP: Cycle view tabs" })
-    vim.keymap.set("n", "<leader>da", toggle_assembly_mode, { desc = "DAP: Toggle Assembly Mode" })
-    vim.keymap.set("n", "<leader>dh", toggle_hex_mode, { desc = "DAP: Toggle Hex / Decimal Mode" })
+	vim.keymap.set("n", "<leader>da", dap_state.toggle_assembly_mode, { desc = "DAP: Toggle Assembly Mode" })
+	vim.keymap.set("n", "<leader>dh", dap_state.toggle_hex_mode, { desc = "DAP: Toggle Hex / Decimal Mode" })
     vim.keymap.set("n", "<leader>dm", inspect_memory_prompt, { desc = "DAP: Inspect memory (Hex/Dec/Bin LE)" })
     vim.keymap.set("n", "<leader>dp", print_expr_address_prompt, { desc = "DAP: Print &var / field address + value" })
     vim.keymap.set("n", "<leader>dR", virtual_memory_menu, { desc = "DAP: Virtual memory region / search" })
@@ -3715,12 +3682,19 @@ vim.schedule(function()
         vim.keymap.set({ "n", "v" }, "<leader>de", eval_under_cursor, { desc = "DAP Peek / Eval" })
 
         local active_peek_sessions = {}
+        local saved_q_maps = nil
 
         local function enable_dap_q(session)
             if session ~= nil then
                 active_peek_sessions[session] = true
             end
             vim.schedule(function()
+				if saved_q_maps == nil then
+					saved_q_maps = {
+						n = vim.fn.maparg("Q", "n", false, true),
+						v = vim.fn.maparg("Q", "v", false, true),
+					}
+				end
                 vim.keymap.set({ "n", "v" }, "Q", eval_under_cursor, { desc = "DAP Peek (active session)" })
             end)
         end
@@ -3735,6 +3709,15 @@ vim.schedule(function()
             vim.schedule(function()
                 if next(active_peek_sessions) == nil then
                     pcall(vim.keymap.del, { "n", "v" }, "Q")
+					if saved_q_maps ~= nil then
+						for _, mode in ipairs({ "n", "v" }) do
+							local prev = saved_q_maps[mode]
+							if type(prev) == "table" and next(prev) ~= nil then
+								pcall(vim.fn.mapset, mode, false, prev)
+							end
+						end
+						saved_q_maps = nil
+					end
                 end
             end)
         end

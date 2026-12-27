@@ -5,6 +5,7 @@ require("pLAyME.setup-pack")
 require("pLAyME.command")
 require("pLAyME.compile_langs")
 
+local util = require("pLAyME.util")
 local augroup = vim.api.nvim_create_augroup
 local autocmd = vim.api.nvim_create_autocmd
 local yank_group = augroup("HighlightYank", {})
@@ -139,80 +140,55 @@ end
 
 vim.api.nvim_create_user_command("TagsGenerate", function()
     if vim.fn.executable("ctags") ~= 1 then
-       vim.notify("ctags binary not found", vim.log.levels.WARN)
-       return
+        vim.notify("ctags binary not found", vim.log.levels.WARN)
+        return
     end
 
     local start_dir = vim.fn.getcwd()
     if vim.bo.buftype == "" then
-       local buf_name = vim.api.nvim_buf_get_name(0)
-       if buf_name ~= "" then
-           start_dir = vim.fs.dirname(buf_name)
-       end
+        local buf_name = vim.api.nvim_buf_get_name(0)
+        if buf_name ~= "" then
+            start_dir = vim.fs.dirname(buf_name)
+        end
     end
     start_dir = vim.fs.normalize(uv.fs_realpath(start_dir) or start_dir)
 
     if start_dir == home_dir or start_dir == "/" then
-       vim.notify("Refusing to run ctags in $HOME or /", vim.log.levels.WARN)
-       return
+        vim.notify("Refusing to run ctags in $HOME or /", vim.log.levels.WARN)
+        return
     end
 
-   local root = nil local dir = start_dir
-   while true do
-      if dir == home_dir or dir == "/" then
-          break
-      end
-      if vim.fn.filereadable(dir .. "/tags") == 1 then
-          root = dir
-          break
-      end
-      if vim.fn.isdirectory(dir .. "/.git") == 1 or vim.fn.filereadable(dir .. "/.git") == 1 then
-          root = dir
-          break
-      end
-      local parent = vim.fs.dirname(dir)
-      if parent == dir then
-          break
-      end
-      dir = parent
-   end
+    local root = nil local dir = start_dir
+    while true do
+        if dir == home_dir or dir == "/" then
+            break
+        end
+        if vim.fn.filereadable(dir .. "/tags") == 1 then
+            root = dir
+            break
+        end
+        if vim.fn.isdirectory(dir .. "/.git") == 1 or vim.fn.filereadable(dir .. "/.git") == 1 then
+            root = dir
+            break
+        end
+        local parent = vim.fs.dirname(dir)
+        if parent == dir then
+            break
+        end
+        dir = parent
+    end
 
-   if root == nil then
-      local cwd = vim.fn.getcwd()
-      root = vim.fs.normalize(uv.fs_realpath(cwd) or cwd)
-   end
+    if root == nil then
+        local cwd = vim.fn.getcwd()
+        root = vim.fs.normalize(uv.fs_realpath(cwd) or cwd)
+    end
 
-   if root == home_dir or root == "/" then
-      vim.notify("Refusing to run ctags in $HOME or /", vim.log.levels.WARN)
-      return
-   end
+    if root == home_dir or root == "/" then
+        vim.notify("Refusing to run ctags in $HOME or /", vim.log.levels.WARN)
+        return
+    end
 
-   local tmp_name = ".tags.tmp." .. tostring(uv.hrtime())
-   local tmp_path = root .. "/" .. tmp_name
-   local out_path = root .. "/tags"
-
-   local cmd = { "ctags", "-R" }
-   vim.list_extend(cmd, ctags_flags)
-   vim.list_extend(cmd, ctags_excludes)
-   vim.list_extend(cmd, { "-f", tmp_name, "." })
-
-   vim.fn.jobstart(cmd, {
-      cwd = root,
-      on_exit = function(_, code)
-          if code == 0 then
-              local ok_ren = uv.fs_rename(tmp_path, out_path)
-              if ok_ren then
-                  vim.notify("Tags built successfully in " .. root, vim.log.levels.INFO)
-              else
-                  pcall(uv.fs_unlink, tmp_path)
-                  vim.notify("Failed to rename tags file", vim.log.levels.ERROR)
-              end
-          else
-              pcall(uv.fs_unlink, tmp_path)
-              vim.notify("Tags build failed", vim.log.levels.ERROR)
-          end
-      end,
-   })
+    run_ctags(root, true)
 end, { desc = "Generate ctags file safely" })
 
 -- Walk up from buffer dir: update tags only where tags file already exists.
@@ -288,46 +264,7 @@ vim.api.nvim_create_autocmd("BufWritePost", {
 local compiler_inc_cache = {}
 local header_tags_job    = nil
 
-local function split_shell_args(raw)
-   local args      = {}
-   local cur       = {}
-   local in_single = false
-   local in_double = false
-   local escaped   = false
-   local has_tok   = false
-
-   for i = 1, #raw do
-      local ch = raw:sub(i, i)
-      if escaped then
-          table.insert(cur, ch)
-          escaped = false
-          has_tok = true
-      elseif ch == "\\" and not in_single then
-          escaped = true
-          has_tok = true
-      elseif ch == "'" and not in_double then
-          in_single = not in_single
-          has_tok   = true
-      elseif ch == '"' and not in_single then
-          in_double = not in_double
-          has_tok   = true
-      elseif ch:match("%s") and not in_single and not in_double then
-          if has_tok then
-              table.insert(args, table.concat(cur))
-              cur     = {}
-              has_tok = false
-          end
-      else
-          table.insert(cur, ch)
-          has_tok = true
-      end
-   end
-
-   if has_tok then
-      table.insert(args, table.concat(cur))
-   end
-   return args
-end
+local split_shell_args = util.split_shell_args
 
 local function resolve_rel_path(base_dir, p)
    if p == "" then
@@ -802,6 +739,11 @@ vim.api.nvim_create_user_command("TagsHeaders", function()
           end,
       })
       header_tags_job = this_job
+      if this_job <= 0 then
+          pcall(uv.fs_unlink, list_path)
+          header_tags_job = nil
+          vim.notify("Failed to start ctags for resolved headers", vim.log.levels.ERROR)
+      end
    end
 
    local function pump_workers()
@@ -865,9 +807,10 @@ autocmd("FileType", {
       end
 
       vim.keymap.set("n", "gf", function()
+          local cur_root = vim.fn.getcwd():gsub("\\", "/")
           local line     = vim.fn.expand("<cfile>")
           local file     = line:gsub("%.", "/")
-          local filepath = root .. "/resources/views/" .. file .. ".blade.php"
+          local filepath = cur_root .. "/resources/views/" .. file .. ".blade.php"
           if vim.fn.filereadable(filepath) == 1 then
               vim.cmd("edit " .. vim.fn.fnameescape(filepath))
           else

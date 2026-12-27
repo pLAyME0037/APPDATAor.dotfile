@@ -13,7 +13,7 @@ local function compile()
         vim.notify("Save buffer before compiling/running", vim.log.levels.WARN)
         return
     end
-    vim.cmd("wall")
+    vim.cmd("update")
 
     local ft            = vim.bo.filetype
     local filename      = vim.fn.expand("%:t")
@@ -63,44 +63,8 @@ local function compile()
         "Cargo.toml",
     }
 
-    local home_dir = vim.fs.normalize(vim.fn.expand("~"))
-    local function find_project_root(start)
-        local d = start
-        if not d or d == "" then
-            return nil, nil
-        end
-        d = vim.fs.normalize(d)
-
-        while true do
-            if d == home_dir or d == "/" then
-                break
-            end
-
-            for _, m in ipairs(bts) do
-                if vim.fn.filereadable(d .. "/" .. m) == 1 then
-                    return d, m
-                end
-            end
-
-            for name, ftype in vim.fs.dir(d) do
-                if ftype == "file" or ftype == "link" then
-                    if vim.endswith(name, ".csproj") and vim.fn.filereadable(d .. "/" .. name) == 1 then
-                        return d, "*.csproj"
-                    end
-                end
-            end
-
-            local parent = vim.fn.fnamemodify(d, ":h")
-            if parent == d then
-                break
-            end
-            d = parent
-        end
-
-        return nil, nil
-    end
-
-    local root, marker = find_project_root(dir)
+	local util = require("pLAyME.util")
+	local root, marker = util.find_project_root(dir, bts)
 
     if root and marker then
         cwd = root

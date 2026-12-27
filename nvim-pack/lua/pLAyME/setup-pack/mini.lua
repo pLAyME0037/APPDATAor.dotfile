@@ -46,7 +46,7 @@ do
     vim.api.nvim_create_autocmd("CursorMoved", {
         pattern = "*",
         callback = function()
-            require("mini.trailspace").unhighlight()
+            miniTrailspace.unhighlight()
         end,
     })
 end

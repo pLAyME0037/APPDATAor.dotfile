@@ -62,7 +62,7 @@ vim.opt.splitright = true
 vim.opt.splitbelow = true
 
 vim.opt.isfname:append("@-@")
-vim.opt.updatetime = 50
+vim.opt.updatetime = 250
 vim.opt.colorcolumn = "80"
 
 vim.opt.completeopt = "menuone,noselect,fuzzy,nosort"

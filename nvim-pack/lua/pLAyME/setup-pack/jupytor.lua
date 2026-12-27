@@ -109,6 +109,9 @@ require("ipynb").setup({
   },
 })
 
+local cached_ipynb_state = nil
+local cached_ipynb_cells = nil
+
 function _G.IpynbStatusColumn()
   if vim.v.virtnum ~= 0 then
     return "%C%s "
@@ -120,24 +123,38 @@ function _G.IpynbStatusColumn()
   end
   local buf = vim.api.nvim_win_get_buf(win)
 
-  local ok_state, state_mod = pcall(require, "ipynb.state")
-  local ok_cells, cells_mod = pcall(require, "ipynb.cells")
-  if not ok_state or not ok_cells then
+	if cached_ipynb_state == nil then
+		local ok_state, state_mod = pcall(require, "ipynb.state")
+		if ok_state then
+			cached_ipynb_state = state_mod
+		else
+			cached_ipynb_state = false
+		end
+	end
+	if cached_ipynb_cells == nil then
+		local ok_cells, cells_mod = pcall(require, "ipynb.cells")
+		if ok_cells then
+			cached_ipynb_cells = cells_mod
+		else
+			cached_ipynb_cells = false
+		end
+	end
+	if cached_ipynb_state == false or cached_ipynb_cells == false then
     return "%C%s%=%l "
   end
 
-  local state = state_mod.get(buf)
+  local state = cached_ipynb_state.get(buf)
   if type(state) ~= "table" then
     return "%C%s%=%l "
   end
 
   local lnum0 = vim.v.lnum - 1
-  local cell_idx = cells_mod.get_cell_at_line(state, lnum0)
+  local cell_idx = cached_ipynb_cells.get_cell_at_line(state, lnum0)
   if cell_idx == nil then
     return "%C%s "
   end
 
-  local c_start, c_end = cells_mod.get_content_range(state, cell_idx)
+  local c_start, c_end = cached_ipynb_cells.get_content_range(state, cell_idx)
   if c_start ~= nil and c_end ~= nil and lnum0 >= c_start and lnum0 <= c_end then
     return "%C%s%=" .. tostring(lnum0 - c_start + 1) .. " "
   end

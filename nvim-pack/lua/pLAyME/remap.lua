@@ -118,8 +118,12 @@ vim.keymap.set("n", "<leader>fp", function()
 end, { desc = "Copy file path to clipboard." })
 
 vim.keymap.set("n", "<leader>fe", function()
-    local fp = vim.fn.expand("%:~")
-    pcall(vim.cmd, "!emacs " .. fp)
+	local fp = vim.fn.expand("%:p")
+	if fp == "" then
+		vim.notify("Save buffer before opening in emacs", vim.log.levels.WARN)
+		return
+	end
+	vim.system({ "emacs", fp }, { detach = true })
 end, { desc = "Open file in emacs." })
 
 vim.keymap.set("n", "<leader>u", function()
@@ -487,16 +491,14 @@ local function resize_split(count, op)
     if count > 0 then
         times = count
     end
-    for _ = 1, times do
-        if op == "inc_h" then
-            vim.cmd("wincmd +")
-        elseif op == "dec_h" then
-            vim.cmd("wincmd -")
-        elseif op == "inc_w" then
-            vim.cmd("wincmd >")
-        elseif op == "dec_w" then
-            vim.cmd("wincmd <")
-        end
+	if op == "inc_h" then
+		vim.cmd(tostring(times) .. "wincmd +")
+	elseif op == "dec_h" then
+		vim.cmd(tostring(times) .. "wincmd -")
+	elseif op == "inc_w" then
+		vim.cmd(tostring(times) .. "wincmd >")
+	elseif op == "dec_w" then
+		vim.cmd(tostring(times) .. "wincmd <")
     end
 end
 
@@ -583,14 +585,25 @@ local function unescape_ctag_pattern(raw_cmd)
     return pat
 end
 
-local function extract_tag_snippet(tag, max_lines)
+local function extract_tag_snippet(tag, max_lines, file_cache)
     local target_path = vim.fs.normalize(tag.filename)
-    if vim.fn.filereadable(target_path) ~= 1 then
-        return nil
-    end
-
-    local file_lines = vim.fn.readfile(target_path)
-    if #file_lines == 0 then
+	local file_lines = nil
+	if file_cache ~= nil then
+		file_lines = file_cache[target_path]
+	end
+	if file_lines == nil then
+		if vim.fn.filereadable(target_path) ~= 1 then
+			if file_cache ~= nil then
+				file_cache[target_path] = false
+			end
+			return nil
+		end
+		file_lines = vim.fn.readfile(target_path)
+		if file_cache ~= nil then
+			file_cache[target_path] = file_lines
+		end
+	end
+	if file_lines == false or #file_lines == 0 then
         return nil
     end
 
@@ -755,6 +768,7 @@ local function show_hover_or_tag()
 
     local lines = {}
     local seen_locations = {}
+    local file_cache = {}
     local shown_count = 0
 
     for _, tag in ipairs(raw_tags) do
@@ -762,7 +776,7 @@ local function show_hover_or_tag()
         if not seen_locations[loc_key] then
             seen_locations[loc_key] = true
 
-            local snippet = extract_tag_snippet(tag, 8)
+            local snippet = extract_tag_snippet(tag, 8, file_cache)
             local kind = tag.kind
             if kind == nil or kind == "" then
                 kind = "definition"

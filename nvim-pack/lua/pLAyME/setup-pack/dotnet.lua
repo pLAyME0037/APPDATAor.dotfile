@@ -203,8 +203,6 @@ vim.keymap.set("n", "<leader>dn", function()
 end)
 
 -- c# lsp
-require("roslyn").setup()
-
 vim.lsp.config("roslyn", {
     on_attach = function()
         print("server attaches!")
@@ -223,3 +221,5 @@ vim.lsp.config("roslyn", {
         },
     },
 })
+
+require("roslyn").setup()

@@ -67,7 +67,12 @@ def _merge_regions(regions):
     merged = []
     for item in ordered:
         if not merged:
-            merged.append(dict(item))
+            entry = dict(item)
+            if entry["label"]:
+                entry["_labels"] = [entry["label"]]
+            else:
+                entry["_labels"] = []
+            merged.append(entry)
             continue
         prev = merged[-1]
         same_kind = (item["kind"] == prev["kind"])
@@ -75,13 +80,18 @@ def _merge_regions(regions):
         if item["start"] <= prev["end"] and same_kind and same_perms:
             if item["end"] > prev["end"]:
                 prev["end"] = item["end"]
-            if item["label"] and item["label"] not in prev["label"]:
-                if prev["label"]:
-                    prev["label"] = prev["label"] + " | " + item["label"]
-                else:
-                    prev["label"] = item["label"]
+            if item["label"] and item["label"] not in prev["_labels"]:
+                prev["_labels"].append(item["label"])
+                prev["label"] = " | ".join(prev["_labels"])
         else:
-            merged.append(dict(item))
+            entry = dict(item)
+            if entry["label"]:
+                entry["_labels"] = [entry["label"]]
+            else:
+                entry["_labels"] = []
+            merged.append(entry)
+    for entry in merged:
+        entry.pop("_labels", None)
     return merged
 
 
@@ -190,7 +200,7 @@ def _parse_winedbg_mem_line(line):
     upper_tokens = set(upper.split())
     if upper_tokens & {"FREE", "RESERVE", "NOACCESS", "GUARD", "PAGE_NOACCESS", "PAGE_GUARD"}:
         return None
-    if re.search(r"(?:^|\s)---(?:\s|$)", line):
+    if "---" in upper_tokens:
         return None
 
     dash_match = re.search(
@@ -324,7 +334,10 @@ def collect_vmmap():
 def resolve_addr_info(expr):
     val = _eval_expr_value(expr)
     vtype = str(val.type)
-    vsize = int(val.type.sizeof)
+    try:
+        vsize = int(val.type.sizeof)
+    except gdb.error:
+        vsize = None
 
     lvalue_addr = None
     if val.address is not None:
@@ -408,10 +421,12 @@ def _match_needles_in_buffer(inferior, buf, base_addr, region, needles, max_hits
 def _scan_region(inferior, region, needles, scope, max_hits, hits, seen_addrs):
     start = region["start"]
     end = region["end"]
+    truncated = False
     if scope in ("fast", "app", "heap"):
         max_region_bytes = 16 * 1024 * 1024
         if (end - start) > max_region_bytes:
             end = start + max_region_bytes
+            truncated = True
 
     max_needle_len = 1
     for item in needles:
@@ -456,6 +471,7 @@ def _scan_region(inferior, region, needles, scope, max_hits, hits, seen_addrs):
         else:
             tail = buf
         cur += req
+    return truncated
 
 
 def _build_needles(kind, query):
@@ -474,7 +490,7 @@ def _build_needles(kind, query):
         needles.append({"tag": "u32", "bytes": struct.pack("<I", val)})
     elif k == "i32":
         val = _eval_int_or_expr(q)
-        if val < -0x80000000 or val > 0xFFFFFFFF:
+        if val < -0x80000000 or val > 0x7FFFFFFF:
             raise gdb.error("i32 query out of 32-bit range")
         needles.append({"tag": "i32", "bytes": struct.pack("<I", val & 0xFFFFFFFF)})
     elif k == "u64":
@@ -482,7 +498,7 @@ def _build_needles(kind, query):
         needles.append({"tag": "u64", "bytes": struct.pack("<Q", val)})
     elif k == "i64":
         val = _eval_int_or_expr(q)
-        if val < -0x8000000000000000 or val > 0xFFFFFFFFFFFFFFFF:
+        if val < -0x8000000000000000 or val > 0x7FFFFFFFFFFFFFFF:
             raise gdb.error("i64 query out of 64-bit range")
         needles.append({"tag": "i64", "bytes": struct.pack("<Q", val & 0xFFFFFFFFFFFFFFFF)})
     elif k in ("ascii", "utf8", "str"):
@@ -549,10 +565,18 @@ def search_virtual_memory(kind, query, scope="fast", start_hex="", end_hex="", m
 
     hits = []
     seen_addrs = set()
+    truncated = False
     for region in regions:
         if len(hits) >= max_hits:
             break
-        _scan_region(inferior, region, needles, norm_scope, max_hits, hits, seen_addrs)
+        if _scan_region(inferior,
+                        region,
+                        needles,
+                        norm_scope,
+                        max_hits,
+                        hits,
+                        seen_addrs):
+            truncated = True
 
     return {
         "ok": True,
@@ -561,6 +585,7 @@ def search_virtual_memory(kind, query, scope="fast", start_hex="", end_hex="", m
         "scope": norm_scope,
         "map_source": map_source,
         "region_count": len(regions),
+        "truncated": truncated,
         "hits": hits,
     }
 
@@ -657,6 +682,7 @@ def disassemble_around(addr_expr="$pc", before_count=12, after_count=28):
     selected = before_insns + forward_insns
 
     items = []
+    sym_cache = {}
     for insn in selected:
         iaddr = insn["addr"]
         ilen = insn["length"]
@@ -676,12 +702,16 @@ def disassemble_around(addr_expr="$pc", before_count=12, after_count=28):
         except RuntimeError:
             pass
         if not sym_name:
-            try:
-                sym_out = gdb.execute("info symbol 0x{:x}".format(iaddr), to_string=True).strip()
-                if " in section " in sym_out and not sym_out.startswith("No symbol"):
-                    sym_name = sym_out.split(" in section ")[0].strip()
-            except gdb.error:
-                pass
+            if iaddr in sym_cache:
+                sym_name = sym_cache[iaddr]
+            else:
+                try:
+                    sym_out = gdb.execute("info symbol 0x{:x}".format(iaddr), to_string=True).strip()
+                    if " in section " in sym_out and not sym_out.startswith("No symbol"):
+                        sym_name = sym_out.split(" in section ")[0].strip()
+                except gdb.error:
+                    sym_name = ""
+                sym_cache[iaddr] = sym_name
 
         src_path = ""
         src_line = None
@@ -750,7 +780,7 @@ class NvimRpcFunction(gdb.Function):
 
     def invoke(self):
         rpc_dir = os.environ.get("NVIM_GDB_RPC_DIR", "").strip()
-        if not rpc_dir:
+        if not rpc_dir or not os.path.isdir(rpc_dir):
             return 0
         req_path = os.path.join(rpc_dir, "req.json")
         resp_path = os.path.join(rpc_dir, "resp.json")
@@ -836,12 +866,25 @@ class WineAsmCommand(gdb.Command):
         res = disassemble_around("$pc", 10, 20)
         gdb.write("PC: {} [mode={}]\n".format(res["pc"], mode))
         last_loc = ""
+        src_cache = {}
         for insn in res["instructions"]:
-            if insn["path"] and insn["line"] is not None:
-                loc = "{}:{}".format(os.path.basename(insn["path"]), insn["line"])
+            src_path = insn["path"]
+            src_line = insn["line"]
+            if src_path and src_line is not None:
+                loc = "{}:{}".format(src_path, src_line)
                 if loc != last_loc:
                     last_loc = loc
-                    gdb.write("  ; [{}]\n".format(loc))
+                    if src_path not in src_cache:
+                        try:
+                            with open(src_path, "r", encoding="utf-8", errors="replace") as fh:
+                                src_cache[src_path] = fh.read().splitlines()
+                        except OSError:
+                            src_cache[src_path] = None
+                    src_lines = src_cache[src_path]
+                    if src_lines is not None:
+                        idx = src_line - 1
+                        if 0 <= idx < len(src_lines):
+                            gdb.write(src_lines[idx].rstrip() + "\n")
             if insn["instructionBytes"]:
                 raw = bytes.fromhex(insn["instructionBytes"])
             else:
