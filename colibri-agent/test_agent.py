@@ -1638,15 +1638,16 @@ class AgentGateTests(unittest.TestCase):
             seen_repl_roots.append(args[8])
             return 0
 
-        with mock.patch("agent._fetch_model_context_length", return_value=16384):
-            with mock.patch("agent._run_plan_workflow", side_effect=fake_plan_workflow):
-                with mock.patch("agent._run_interactive_repl", side_effect=fake_repl):
-                    with mock.patch.object(
-                        agent.sys,
-                        "argv",
-                        ["agent.py", "--workspace", str(self.ws), "--plan", "--prompt", "do x"],
-                    ):
-                        rc_plan = agent.main()
+        with mock.patch("agent._resolve_model_id", return_value=agent.DEFAULT_MODEL):
+            with mock.patch("agent._fetch_model_context_length", return_value=16384):
+                with mock.patch("agent._run_plan_workflow", side_effect=fake_plan_workflow):
+                    with mock.patch("agent._run_interactive_repl", side_effect=fake_repl):
+                        with mock.patch.object(
+                            agent.sys,
+                            "argv",
+                            ["agent.py", "--workspace", str(self.ws), "--plan", "--prompt", "do x"],
+                        ):
+                            rc_plan = agent.main()
         self.assertEqual(rc_plan, 0)
         self.assertEqual(seen_repl_roots, [ext_dir.resolve()])
 
@@ -1657,17 +1658,155 @@ class AgentGateTests(unittest.TestCase):
             kwargs["followup_out"]["initial_input"] = "follow todo"
             return 0
 
-        with mock.patch("agent._fetch_model_context_length", return_value=16384):
-            with mock.patch("agent._run_todo_loop", side_effect=fake_todo_loop):
-                with mock.patch("agent._run_interactive_repl", side_effect=fake_repl):
-                    with mock.patch.object(
-                        agent.sys,
-                        "argv",
-                        ["agent.py", "--workspace", str(self.ws), "-t", str(todo_file)],
-                    ):
-                        rc_todo = agent.main()
+        with mock.patch("agent._resolve_model_id", return_value=agent.DEFAULT_MODEL):
+            with mock.patch("agent._fetch_model_context_length", return_value=16384):
+                with mock.patch("agent._run_todo_loop", side_effect=fake_todo_loop):
+                    with mock.patch("agent._run_interactive_repl", side_effect=fake_repl):
+                        with mock.patch.object(
+                            agent.sys,
+                            "argv",
+                            ["agent.py", "--workspace", str(self.ws), "-t", str(todo_file)],
+                        ):
+                            rc_todo = agent.main()
         self.assertEqual(rc_todo, 0)
         self.assertEqual(seen_repl_roots, [ext_dir.resolve(), self.ws.resolve()])
+
+
+    def test_model_auto_resolution_and_not_found_recovery(self) -> None:
+        models_payload = (
+            b'{"object":"list","data":[{"id":"qwen3-coder-colibri","context_length":32768}]}'
+        )
+
+        def fake_models_urlopen(_url, timeout=0):
+            fake_resp = mock.MagicMock()
+            fake_resp.read.return_value = models_payload
+            fake_resp.__enter__.return_value = fake_resp
+            return fake_resp
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_models_urlopen):
+            resolved_default = agent._resolve_model_id("http://127.0.0.1:8000/v1/chat/completions", agent.DEFAULT_MODEL, explicit=False)
+            resolved_explicit_single = agent._resolve_model_id("http://127.0.0.1:8000/v1/chat/completions", "old-model", explicit=True)
+            ctx = agent._fetch_model_context_length("http://127.0.0.1:8000/v1/chat/completions", resolved_default)
+        self.assertEqual(resolved_default, "qwen3-coder-colibri")
+        self.assertEqual(resolved_explicit_single, "qwen3-coder-colibri")
+        self.assertEqual(ctx, 32768)
+
+        seen_models: list[str] = []
+
+        def fake_call_switch(_url, model_arg, _messages, _max_tokens, _tools=None, **_kwargs):
+            seen_models.append(model_arg)
+            if len(seen_models) == 1:
+                raise RuntimeError('HTTP 400: {"error":{"code":"model_not_found","message":"The model `stale-model` does not exist."}}')
+            return (
+                {
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 3},
+                    "choices": [{"message": {"role": "assistant", "content": "recovered"}}],
+                },
+                0.1,
+            )
+
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "ask"},
+        ]
+        with mock.patch("agent._resolve_model_id", return_value="qwen3-coder-colibri"):
+            with mock.patch("agent.call_model", side_effect=fake_call_switch):
+                ok_turn = agent.run_turn(
+                    "http://127.0.0.1:8000/v1/chat/completions",
+                    "stale-model",
+                    msgs,
+                    self.ws,
+                    {},
+                    64,
+                    agent.TOOLS,
+                )
+        self.assertTrue(ok_turn)
+        self.assertEqual(seen_models, ["stale-model", "qwen3-coder-colibri"])
+        self.assertEqual(msgs[-1]["content"], "recovered")
+
+        plan_models: list[str] = []
+
+        def fake_plan_switch(_url, model_arg, _messages, _max_tokens, _tools=None, **_kwargs):
+            plan_models.append(model_arg)
+            if len(plan_models) == 1:
+                raise RuntimeError('HTTP 404: {"error":{"code":"model_not_found","message":"model not found"}}')
+            return (
+                {"choices": [{"message": {"role": "assistant", "content": "- [ ] Step 1\n  Detail"}}]},
+                0.1,
+            )
+
+        with mock.patch("agent._resolve_model_id", return_value="qwen3-coder-colibri"):
+            with mock.patch("agent.call_model", side_effect=fake_plan_switch):
+                ok_plan, plan_text = agent._generate_todo_plan("do task", "http://127.0.0.1:8000/v1/chat/completions", "stale-model", 128)
+        self.assertTrue(ok_plan)
+        self.assertEqual(plan_models, ["stale-model", "qwen3-coder-colibri"])
+        self.assertIn("- [ ] Step 1", plan_text)
+
+    def test_edit_file_crlf_noop_multimatch_and_tool_call_edge_cases(self) -> None:
+        crlf_file = self.ws / "crlf.txt"
+        crlf_file.write_bytes(b"line1\r\nval = 1\r\nval = 1\r\n")
+
+        noop_out = agent.tool_edit_file("crlf.txt", "line1", "line1", self.ws)
+        self.assertIn("identical", noop_out)
+
+        multi_out = agent.tool_edit_file("crlf.txt", "val = 1", "val = 2", self.ws)
+        self.assertIn("lines 2, 3", multi_out)
+
+        crlf_ok = agent.tool_edit_file("crlf.txt", "line1\nval = 1", "line1\nval = 2", self.ws)
+        self.assertTrue(crlf_ok.startswith("ok:"))
+        self.assertEqual(crlf_file.read_bytes(), b"line1\r\nval = 2\r\nval = 1\r\n")
+
+        sse_lines = [
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":null,"id":"","function":{"name":"list_dir","arguments":""}}]}}]}\n',
+            b"data: [DONE]\n",
+        ]
+        fake_resp = mock.MagicMock()
+        fake_resp.headers = {"Content-Type": "text/event-stream"}
+        fake_resp.__iter__.return_value = iter(sse_lines)
+        fake_resp.__enter__.return_value = fake_resp
+        with mock.patch("urllib.request.urlopen", return_value=fake_resp):
+            data, _ = agent.call_model("http://127.0.0.1:8000/v1/chat/completions", "m", [], 64)
+        self.assertEqual(data["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "list_dir")
+
+        msgs_empty_args = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "list"},
+        ]
+        with mock.patch(
+            "agent.call_model",
+            side_effect=[
+                (
+                    {
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [{"id": "", "type": "function", "function": {"name": "list_dir", "arguments": ""}}],
+                            }
+                        }],
+                    },
+                    0.1,
+                ),
+                ({"usage": {"prompt_tokens": 20, "completion_tokens": 3}, "choices": [{"message": {"role": "assistant", "content": "done"}}]}, 0.1),
+            ],
+        ):
+            ok_empty = agent.run_turn("http://127.0.0.1:8000/v1/chat/completions", "m", msgs_empty_args, self.ws, {}, 64, agent.TOOLS)
+        self.assertTrue(ok_empty)
+        self.assertTrue(msgs_empty_args[3]["tool_call_id"].startswith("call_1_0"))
+
+        keep_write_msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "write"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"id": "w1", "type": "function", "function": {"name": "write_file", "arguments": '{"path":"a.txt","content":"' + ("Z" * 800) + '"}'}}],
+            },
+            {"role": "tool", "tool_call_id": "w1", "content": "ok"},
+        ]
+        agent._compact_messages(keep_write_msgs, keep_recent_tools=2, max_kept_chars=1000, target_chars=50)
+        self.assertIn("Z" * 800, keep_write_msgs[2]["tool_calls"][0]["function"]["arguments"])
 
 
 if __name__ == "__main__":

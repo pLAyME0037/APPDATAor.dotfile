@@ -1607,6 +1607,8 @@ def tool_read_file(
     offset: int | None = 1,
     limit: int | None = DEFAULT_READ_LINES,
 ) -> str:
+    if not isinstance(path, str) or not path.strip():
+        return "error: path required"
     if offset is None:
         start_line = 1
     else:
@@ -1733,6 +1735,8 @@ def tool_write_file(
     workspace: Path,
     access_state: dict | None = None,
 ) -> str:
+    if not isinstance(path, str) or not path.strip():
+        return "error: path required"
     if not isinstance(content, str):
         return "error: content must be string"
     encoded = content.encode("utf-8")
@@ -1765,10 +1769,14 @@ def tool_edit_file(
     workspace: Path,
     access_state: dict | None = None,
 ) -> str:
+    if not isinstance(path, str) or not path.strip():
+        return "error: path required"
     if not isinstance(old_text, str) or not isinstance(new_text, str):
         return "error: old_text and new_text must be strings"
     if not old_text:
         return "error: old_text must not be empty"
+    if old_text == new_text:
+        return "error: old_text and new_text are identical"
     ok, result = authorize_path(path, "write", workspace, access_state)
     if not ok:
         return str(result)
@@ -1795,12 +1803,32 @@ def tool_edit_file(
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return "blocked: file is not valid UTF-8"
-    count = text.count(old_text)
+    effective_old = old_text
+    effective_new = new_text
+    count = text.count(effective_old)
+    if count == 0 and "\r\n" in text and "\r\n" not in old_text:
+        crlf_old = old_text.replace("\n", "\r\n")
+        crlf_count = text.count(crlf_old)
+        if crlf_count > 0:
+            effective_old = crlf_old
+            effective_new = new_text.replace("\n", "\r\n")
+            count = crlf_count
     if count == 0:
         return "error: old_text not found in file"
     if count > 1:
-        return f"error: old_text matched {count} times; provide more surrounding context"
-    updated = text.replace(old_text, new_text, 1)
+        match_lines: list[str] = []
+        pos = 0
+        while len(match_lines) < 10:
+            found_idx = text.find(effective_old, pos)
+            if found_idx == -1:
+                break
+            match_lines.append(str(text.count("\n", 0, found_idx) + 1))
+            pos = found_idx + len(effective_old)
+        suffix = ""
+        if count > 10:
+            suffix = ", ..."
+        return f"error: old_text matched {count} times (lines {', '.join(match_lines)}{suffix}); provide more surrounding context"
+    updated = text.replace(effective_old, effective_new, 1)
     encoded = updated.encode("utf-8")
     if len(encoded) > MAX_WRITE_BYTES:
         return f"blocked: content exceeds {MAX_WRITE_BYTES} bytes"
@@ -2085,13 +2113,16 @@ def tool_run_shell(
     if shell_bin is None:
         shell_bin = "/bin/sh"
 
-    proc = subprocess.Popen(
-        [shell_bin, "-c", command],
-        cwd=str(run_cwd),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-    )
+    try:
+        proc = subprocess.Popen(
+            [shell_bin, "-c", command],
+            cwd=str(run_cwd),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return f"error: cannot run shell command: {exc}"
     try:
         out_bytes, err_bytes = proc.communicate(timeout=SHELL_TIMEOUT_SEC)
     except subprocess.TimeoutExpired:
@@ -2316,24 +2347,59 @@ def build_system_prompt(
     return "\n".join(lines)
 
 
-def _fetch_model_context_length(url: str, model: str) -> int:
+def _fetch_models_list(url: str) -> list[dict]:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return 0
+        return []
     models_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "/v1/models", "", ""))
     try:
         with urllib.request.urlopen(models_url, timeout=2) as resp:
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
     except (OSError, ValueError, json.JSONDecodeError, http.client.HTTPException, urllib.error.URLError):
-        return 0
+        return []
     if not isinstance(payload, dict):
-        return 0
+        return []
     items = payload.get("data")
     if not isinstance(items, list):
-        return 0
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _resolve_model_id(url: str, requested_model: str, explicit: bool = False) -> str:
+    items = _fetch_models_list(url)
+    available_ids = [
+        str(item["id"]).strip()
+        for item in items
+        if isinstance(item.get("id"), str) and item["id"].strip()
+    ]
+    if not available_ids:
+        return requested_model
+    if requested_model in available_ids:
+        return requested_model
+    for avail in available_ids:
+        if avail.lower() == requested_model.lower():
+            return avail
+    if requested_model == "auto" or not explicit or len(available_ids) == 1:
+        resolved = available_ids[0]
+        print(f"[model] '{requested_model}' not served; using '{resolved}' from /v1/models", file=sys.stderr)
+        return resolved
+    print(
+        f"[warning] model '{requested_model}' not in /v1/models ({', '.join(available_ids)})",
+        file=sys.stderr,
+    )
+    return requested_model
+
+
+def _is_model_not_found_error(err_msg: str) -> bool:
+    lower = err_msg.lower()
+    if "model_not_found" in lower:
+        return True
+    return ("http 400" in lower or "http 404" in lower) and "model" in lower and ("does not exist" in lower or "not found" in lower)
+
+
+def _fetch_model_context_length(url: str, model: str) -> int:
+    items = _fetch_models_list(url)
     for item in items:
-        if not isinstance(item, dict):
-            continue
         if item.get("id") == model or len(items) == 1:
             ctx = item.get("context_length")
             if isinstance(ctx, int) and ctx > 0:
@@ -2509,7 +2575,11 @@ def call_model(
                         sys.stderr.write(f" {time.monotonic() - thinking_t0:.1f}s\n")
                         sys.stderr.flush()
                         thinking_started = False
-                    idx = tc.get("index", 0)
+                    raw_idx = tc.get("index")
+                    if isinstance(raw_idx, int) and not isinstance(raw_idx, bool):
+                        idx = raw_idx
+                    else:
+                        idx = len(tool_calls_map)
                     if idx not in tool_calls_map:
                         tool_calls_map[idx] = {
                             "id": "",
@@ -3647,9 +3717,12 @@ def _compact_messages(
                 changed = changed + 1
 
     if target_chars > 0 and current_chars > target_chars:
-        cutoff_msg_idx = len(messages)
-        if cutoff > 0 and cutoff <= len(tool_indices):
+        if keep_recent_tools <= 0:
+            cutoff_msg_idx = len(messages)
+        elif cutoff > 0 and cutoff <= len(tool_indices):
             cutoff_msg_idx = tool_indices[cutoff - 1]
+        else:
+            cutoff_msg_idx = 0
         for msg_idx, msg in enumerate(messages):
             if msg_idx < 2 or msg_idx >= cutoff_msg_idx:
                 continue
@@ -3902,62 +3975,52 @@ def run_turn(
                     target_chars=low_char_target,
                 )
                 est_chars = _estimate_messages_chars(messages)
-        try:
-            data, elapsed = _invoke_model(round_tools, round_tool_choice)
-        except RuntimeError as exc:
-            err_msg = str(exc)
-            if (
-                (no_think or reasoning_effort)
-                and "HTTP 400" in err_msg
-                and ("reasoning_effort" in err_msg or "chat_template_kwargs" in err_msg or "enable_thinking" in err_msg)
-            ):
-                print("[warning] server rejected reasoning control fields; retrying with defaults", file=sys.stderr)
-                no_think = False
-                reasoning_effort = ""
-                try:
-                    data, elapsed = _invoke_model(round_tools, round_tool_choice)
-                except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
-                    print(f"error: {retry_exc}", file=sys.stderr)
-                    _cleanup_dangling_tail()
-                    return False
-            elif include_usage and "HTTP 400" in err_msg and "stream_options" in err_msg:
-                print("[warning] server rejected stream_options; retrying without usage stream", file=sys.stderr)
-                include_usage = False
-                try:
-                    data, elapsed = _invoke_model(round_tools, round_tool_choice)
-                except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
-                    print(f"error: {retry_exc}", file=sys.stderr)
-                    _cleanup_dangling_tail()
-                    return False
-            elif round_tool_choice == "none" and "HTTP 400" in err_msg and "tool_choice" in err_msg:
-                print("[warning] server rejected tool_choice=none; retrying with tool_choice=auto", file=sys.stderr)
-                allow_tool_choice_none = False
-                round_tool_choice = "auto"
-                try:
-                    data, elapsed = _invoke_model(round_tools, round_tool_choice)
-                except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
-                    print(f"error: {retry_exc}", file=sys.stderr)
-                    _cleanup_dangling_tail()
-                    return False
-            elif "context_length_exceeded" not in err_msg and "maximum context length" not in err_msg:
+        data: dict = {}
+        elapsed = 0.0
+        for _attempt in range(5):
+            try:
+                data, elapsed = _invoke_model(round_tools, round_tool_choice)
+                break
+            except RuntimeError as exc:
+                err_msg = str(exc)
+                if (
+                    (no_think or reasoning_effort)
+                    and "HTTP 400" in err_msg
+                    and ("reasoning_effort" in err_msg or "chat_template_kwargs" in err_msg or "enable_thinking" in err_msg)
+                ):
+                    print("[warning] server rejected reasoning control fields; retrying with defaults", file=sys.stderr)
+                    no_think = False
+                    reasoning_effort = ""
+                    continue
+                if include_usage and "HTTP 400" in err_msg and "stream_options" in err_msg:
+                    print("[warning] server rejected stream_options; retrying without usage stream", file=sys.stderr)
+                    include_usage = False
+                    continue
+                if round_tool_choice == "none" and "HTTP 400" in err_msg and "tool_choice" in err_msg:
+                    print("[warning] server rejected tool_choice=none; retrying with tool_choice=auto", file=sys.stderr)
+                    allow_tool_choice_none = False
+                    round_tool_choice = "auto"
+                    continue
+                if _is_model_not_found_error(err_msg):
+                    new_model = _resolve_model_id(url, model, explicit=False)
+                    if new_model != model:
+                        print(f"[warning] model '{model}' not found; switched to '{new_model}'", file=sys.stderr)
+                        model = new_model
+                        continue
+                if "context_length_exceeded" in err_msg or "maximum context length" in err_msg:
+                    trimmed = _compact_messages(messages, keep_recent_tools=0, max_kept_chars=400)
+                    if trimmed > 0:
+                        print("[compact] context limit hit; compacted older tool outputs and retrying", file=sys.stderr)
+                        continue
                 print(f"error: {err_msg}", file=sys.stderr)
                 _cleanup_dangling_tail()
                 return False
-            else:
-                trimmed = _compact_messages(messages, keep_recent_tools=0, max_kept_chars=400)
-                if trimmed == 0:
-                    print(f"error: {err_msg}", file=sys.stderr)
-                    _cleanup_dangling_tail()
-                    return False
-                print("[compact] context limit hit; compacted older tool outputs and retrying", file=sys.stderr)
-                try:
-                    data, elapsed = _invoke_model(round_tools, round_tool_choice)
-                except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
-                    print(f"error: {retry_exc}", file=sys.stderr)
-                    _cleanup_dangling_tail()
-                    return False
-        except (TimeoutError, urllib.error.URLError) as exc:
-            print(f"error: request failed: {exc}", file=sys.stderr)
+            except (TimeoutError, urllib.error.URLError) as exc:
+                print(f"error: request failed: {exc}", file=sys.stderr)
+                _cleanup_dangling_tail()
+                return False
+        else:
+            print("error: exceeded model request retries", file=sys.stderr)
             _cleanup_dangling_tail()
             return False
 
@@ -4070,10 +4133,20 @@ def run_turn(
                 break
 
         handoff_plan_path: Path | None = None
-        for call in tool_calls:
-            fn = call.get("function", {})
-            fn_name = fn.get("name", "")
-            fn_args = fn.get("arguments", "{}")
+        for tc_idx, call in enumerate(tool_calls):
+            if not isinstance(call, dict):
+                continue
+            fn = call.get("function") or {}
+            fn_name = str(fn.get("name") or "")
+            raw_fn_args = fn.get("arguments")
+            if isinstance(raw_fn_args, str) and raw_fn_args.strip():
+                fn_args = raw_fn_args
+            else:
+                fn_args = "{}"
+            call_id = call.get("id")
+            if not isinstance(call_id, str) or not call_id:
+                call_id = f"call_{round_idx}_{tc_idx}"
+                call["id"] = call_id
             print(_wrap_stderr_block(f"{fn_name}({fn_args})", prefix="[tool] "), file=sys.stderr)
             if handoff_plan_path is not None:
                 result = f"skipped: deferred to TODO plan {handoff_plan_path}"
@@ -4151,7 +4224,7 @@ def run_turn(
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": call.get("id", ""),
+                    "tool_call_id": call_id,
                     "content": result,
                 }
             )
@@ -4631,26 +4704,34 @@ def _generate_todo_plan(
     print("[plan] generating structured TODO plan...", file=sys.stderr)
     cur_no_think = no_think
     cur_effort = reasoning_effort
-    try:
-        data, elapsed = _invoke_plan_call(cur_no_think, cur_effort)
-    except RuntimeError as exc:
-        err_msg = str(exc)
-        if (
-            (cur_no_think or cur_effort)
-            and "HTTP 400" in err_msg
-            and ("reasoning_effort" in err_msg or "chat_template_kwargs" in err_msg or "enable_thinking" in err_msg)
-        ):
-            print("[warning] server rejected reasoning control fields; retrying planner with defaults", file=sys.stderr)
-            cur_no_think = False
-            cur_effort = ""
-            try:
-                data, elapsed = _invoke_plan_call(False, "")
-            except (RuntimeError, TimeoutError, urllib.error.URLError) as retry_exc:
-                return False, f"error: planner request failed: {retry_exc}"
-        else:
+    data: dict = {}
+    elapsed = 0.0
+    for _attempt in range(3):
+        try:
+            data, elapsed = _invoke_plan_call(cur_no_think, cur_effort)
+            break
+        except RuntimeError as exc:
+            err_msg = str(exc)
+            if (
+                (cur_no_think or cur_effort)
+                and "HTTP 400" in err_msg
+                and ("reasoning_effort" in err_msg or "chat_template_kwargs" in err_msg or "enable_thinking" in err_msg)
+            ):
+                print("[warning] server rejected reasoning control fields; retrying planner with defaults", file=sys.stderr)
+                cur_no_think = False
+                cur_effort = ""
+                continue
+            if _is_model_not_found_error(err_msg):
+                new_model = _resolve_model_id(url, model, explicit=False)
+                if new_model != model:
+                    print(f"[warning] planner model '{model}' not found; switched to '{new_model}'", file=sys.stderr)
+                    model = new_model
+                    continue
             return False, f"error: planner request failed: {err_msg}"
-    except (TimeoutError, urllib.error.URLError) as exc:
-        return False, f"error: planner request failed: {exc}"
+        except (TimeoutError, urllib.error.URLError) as exc:
+            return False, f"error: planner request failed: {exc}"
+    else:
+        return False, "error: planner exceeded retries"
 
     choices = data.get("choices") or []
     if not choices:
@@ -5023,7 +5104,7 @@ def main() -> int:
     base_dir = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Colibri local agent with SKILL.md support.")
     parser.add_argument("--url", default=os.environ.get("COLIBRI_URL", DEFAULT_URL))
-    parser.add_argument("--model", default=os.environ.get("COLIBRI_MODEL_ID", DEFAULT_MODEL))
+    parser.add_argument("--model", default=None)
     parser.add_argument("--workspace", default=str(base_dir / "workspace"))
     parser.add_argument("--skills", default=str(base_dir / "SKILL"))
     parser.add_argument(
@@ -5104,6 +5185,15 @@ def main() -> int:
             return 1
         ref_text = ref_or_err
 
+    env_model = os.environ.get("COLIBRI_MODEL_ID", "").strip()
+    explicit_model = args.model is not None or bool(env_model)
+    if args.model is not None and args.model.strip():
+        requested_model = args.model.strip()
+    elif env_model:
+        requested_model = env_model
+    else:
+        requested_model = DEFAULT_MODEL
+    args.model = _resolve_model_id(args.url, requested_model, explicit=explicit_model)
     ctx_limit = _fetch_model_context_length(args.url, args.model)
     env_q36_ctx = os.environ.get("Q36_MAXT", "").strip()
     effective_ctx = ctx_limit
@@ -5124,6 +5214,7 @@ def main() -> int:
                 active_tools.append(tool)
 
     print(f"workspace={workspace}", file=sys.stderr)
+    print(f"model={args.model}", file=sys.stderr)
     print(f"skills={list(sorted(catalog.keys()))}", file=sys.stderr)
     if ctx_limit > 0:
         print(f"model_ctx={ctx_limit}", file=sys.stderr)

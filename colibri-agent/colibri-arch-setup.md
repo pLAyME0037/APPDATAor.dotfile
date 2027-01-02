@@ -43,9 +43,9 @@ nvidia-smi 2>/dev/null || echo "nvidia-smi unavailable"
 #--------#
 # 7.3.5-arch1-1
 # 01:00.0 VGA compatible controller: NVIDIA Corporation GP106M [GeForce GTX 1060 Mobile] (rev a1)
-# 	Subsystem: ASUSTeK Computer Inc. Device 16d0
-# 	Kernel driver in use: nvidia
-# 	Kernel modules: nouveau, nvidia_drm, nvidia
+#     Subsystem: ASUSTeK Computer Inc. Device 16d0
+#     Kernel driver in use: nvidia
+#     Kernel modules: nouveau, nvidia_drm, nvidia
 # NAME  ROTA TRAN     SIZE MODEL
 # sda      0 sata   238.5G MTFDDAV256TBN
 # sdb      1 sata   931.5G HGST HTS721010A9E630
@@ -162,18 +162,18 @@ vulkaninfo --summary
 # Devices:
 # ========
 # GPU0:
-# 	apiVersion         = 1.4.312
-# 	driverVersion      = 580.196.7.0
-# 	vendorID           = 0x10de
-# 	deviceID           = 0x1c20
-# 	deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
-# 	deviceName         = NVIDIA GeForce GTX 1060
-# 	driverID           = DRIVER_ID_NVIDIA_PROPRIETARY
-# 	driverName         = NVIDIA
-# 	driverInfo         = 580.196.07
-# 	conformanceVersion = 1.4.1.3
-# 	deviceUUID         = 45e1433b-ac4c-4607-b9e6-c0a6b137b864
-# 	driverUUID         = 75d4e284-3c58-509f-9ec3-29f8fc7eb00a
+#     apiVersion         = 1.4.312
+#     driverVersion      = 580.196.7.0
+#     vendorID           = 0x10de
+#     deviceID           = 0x1c20
+#     deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+#     deviceName         = NVIDIA GeForce GTX 1060
+#     driverID           = DRIVER_ID_NVIDIA_PROPRIETARY
+#     driverName         = NVIDIA
+#     driverInfo         = 580.196.07
+#     conformanceVersion = 1.4.1.3
+#     deviceUUID         = 45e1433b-ac4c-4607-b9e6-c0a6b137b864
+#     driverUUID         = 75d4e284-3c58-509f-9ec3-29f8fc7eb00a
 ```
 
 ### Step 2 Findings
@@ -260,7 +260,7 @@ pgrep -af coli || echo "no coli process running"
 #--------#
 # Output #
 #--------#
-# 22G	/home/playme/colibri-models/qwen36-35b
+# 22G    /home/playme/colibri-models/qwen36-35b
 # colibri doctor · /home/playme/colibri-models/qwen36-35b
 # [  ok] model.path         model directory is readable
 # [  ok] model.config       config.json is valid
@@ -384,9 +384,9 @@ time curl -s http://127.0.0.1:8000/v1/chat/completions \
 # --- start 2026-11-27 14:09:39 in the foreground (pid 920004): /usr/bin/python3 /home/playme/github/colibri/c/coli web --model /home/playme/colibri-models/qwen36-35b --host 127.0.0.1 --port 8000 --auto-tier
 # --- its output goes to the terminal that started it, not to this log; `coli start --background` writes it here
 # {"error":{"message":"The model `qwen36-35b` does not exist.","type":"invalid_request_error","param":"model","code":"model_not_found"}}
-# real	0m0.041s
-# user	0m0.004s
-# sys	0m0.006s
+# real    0m0.041s
+# user    0m0.004s
+# sys    0m0.006s
 ```
 
 - *run test:*
@@ -403,9 +403,9 @@ time curl -s http://127.0.0.1:8000/v1/chat/completions \
 #--------#
 # {"object":"list","data":[{"id":"qwen3.6-colibri","object":"model","created":1795763380,"owned_by":"colibri","input_modalities":["text"],"capabilities":["chat","systemone"],"context_length":65536,"max_model_len":65536}],"models":[{"name":"qwen3.6-colibri","description":"Qwen3.6-35B-A3B, served by colibri; POST /v1/systemone answers typed questions.","release_date":"2026-11-27"}]}Using model id: qwen3.6-colibri
 # {"id":"chatcmpl-cd5a59b329a44b9fb16e03a331842f8f","object":"chat.completion","created":1795768160,"model":"qwen3.6-colibri","choices":[{"index":0,"message":{"role":"assistant","content":"Mixture of Experts is a machine learning architecture that uses a gating network to dynamically route inputs to specialized sub-models for efficient processing.","refusal":null},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":25,"completion_tokens":27,"total_tokens":52}}
-# real	0m24.006s
-# user	0m0.004s
-# sys	0m0.004s
+# real    0m24.006s
+# user    0m0.004s
+# sys    0m0.004s
 ```
 
 ### Step 5 Findings
@@ -458,9 +458,9 @@ time curl -s http://127.0.0.1:8000/v1/chat/completions \
 # Output #
 #--------#
 # {"id":"chatcmpl-f371e52649b044cea9e36cb15cfe37a3","object":"chat.completion","created":1795769624,"model":"qwen3.6-colibri","choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":null,"tool_calls":[{"id":"call_73634e0e8ca94719b5117fd8","type":"function","function":{"name":"check_disk","arguments":"{\"path\": \"/home\"}"}}]},"logprobs":null,"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":285,"completion_tokens":25,"total_tokens":310}}
-# real	2m4.460s
-# user	0m0.008s
-# sys	0m0.006s
+# real    2m4.460s
+# user    0m0.008s
+# sys    0m0.006s
 ```
 
 ### Step 6 Findings
@@ -510,14 +510,14 @@ agent.py: error: unrecognized arguments: use python3 command to calulate 3.50Ghz
 ```sh
 cd ~/github/colibri && \
 COLI_VULKAN=1 COLI_VK_TIER_HOST=0 COLI_VK_TIER_RESERVE_GB=1.35 \
-  ./c/coli web --model ~/colibri-models/qwen36-35b --host 127.0.0.1 --port 8000 --auto-tier
+  ./c/coli web --model ~/colibri-models/<qwen36-35b, qwen3-coder-q3> --host 127.0.0.1 --port 8000 --auto-tier
 ```
 
 ```sh
 colibri_ask() {
     local repo_dir="${HOME}/github/colibri"
     local coli_bin="${repo_dir}/c/coli"
-    local model_dir="${HOME}/colibri-models/qwen36-35b"
+    local model_dir="${COLIBRI_MODEL_DIR:-${HOME}/colibri-models/qwen3-coder-q3}"
     local agent_py="/mnt/disk2/github/APPDATAor.dotfile/colibri-agent/agent.py"
     if [ ! -f "${agent_py}" ]; then
         agent_py="${HOME}/Projects/github/APPDATAor.dotfile/colibri-agent/agent.py"
@@ -532,6 +532,31 @@ colibri_ask() {
     if [ "${1:-}" = "--stop" ]; then
         systemctl --user stop "${unit}" >/dev/null 2>&1 || true
         systemctl --user reset-failed "${unit}" >/dev/null 2>&1 || true
+        if [ -x "${coli_bin}" ]; then
+            "${coli_bin}" stop --port "${port}" >/dev/null 2>&1 || true
+        fi
+        local pid
+        for pid in $(ss -tlnp "sport = :${port}" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2); do
+            local cmdline
+            cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+            case "${cmdline}" in
+            *colibri/c/coli*|*colibri/c/qwen*|*colibri/c/inkling*|*colibri/ui/server.py*)
+                kill -TERM "${pid}" >/dev/null 2>&1 || true
+                ;;
+            esac
+        done
+        pkill -TERM -f "${repo_dir}/c/coli (serve|web|gateway|start)" >/dev/null 2>&1 || true
+        pkill -TERM -f "${repo_dir}/ui/server\.py" >/dev/null 2>&1 || true
+        local tries=0
+        while ss -tln "sport = :${port}" 2>/dev/null | grep -q ":${port}"; do
+            tries=$((tries + 1))
+            if [ "${tries}" -ge 6 ]; then
+                pkill -KILL -f "${repo_dir}/c/coli (serve|web|gateway|start)" >/dev/null 2>&1 || true
+                pkill -KILL -f "${repo_dir}/c/(qwen|inkling)" >/dev/null 2>&1 || true
+                break
+            fi
+            /usr/bin/sleep 0.5
+        done
         printf 'stopped %s\n' "${unit}" >&2
         return 0
     fi
@@ -540,6 +565,7 @@ colibri_ask() {
             systemctl --user status "${unit}" --no-pager || true
         else
             printf '%s: inactive\n' "${unit}" >&2
+            ss -tlnp "sport = :${port}" 2>/dev/null || true
         fi
         curl -sf "${base_url}/v1/models" && printf '\n' || printf 'API offline on %s\n' "${base_url}" >&2
         nvidia-smi --query-gpu=memory.used,memory.free,memory.total --format=csv,noheader 2>/dev/null | awk -F', ' '{ printf "VRAM: used=%s free=%s total=%s\n", $1, $2, $3 }' || true
